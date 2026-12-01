@@ -123,9 +123,11 @@ public final class WatchNotifications extends NotificationListenerService {
 
     private static boolean incomingCall(Notification note) {
         String channel = note.getChannelId();
-        return Notification.CATEGORY_CALL.equals(note.category) || "TelecomIncomingCalls".equals(channel)
-                || (channel != null && channel.toLowerCase(java.util.Locale.ROOT)
-                        .replaceAll("[^a-z]", "").contains("incomingcall"));
+        int callType = note.extras.getInt("android.callType", 0);
+        if (callType != 0) return callType == 1;
+        if (channel != null && channel.toLowerCase(java.util.Locale.ROOT)
+                .replaceAll("[^a-z]", "").contains("incomingcall")) return true;
+        return Notification.CATEGORY_CALL.equals(note.category) && note.fullScreenIntent != null;
     }
 
     @Override public void onNotificationPosted(StatusBarNotification posted) {
@@ -145,8 +147,7 @@ public final class WatchNotifications extends NotificationListenerService {
             if (caller == null || caller.length() == 0) caller = note.extras.getCharSequence(Notification.EXTRA_TITLE);
             android.util.Log.d("GoWatchCalls", "Incoming notification from " + app
                     + ", caller label present: " + (caller != null && caller.length() > 0));
-            if (caller != null && caller.length() > 0)
-                WatchConnectionService.reportCaller(posted.getKey(), caller.toString());
+            WatchConnectionService.reportCaller(posted.getKey(), caller == null ? "" : caller.toString());
             return;
         }
         if (app.equals(getPackageName()) || !getSharedPreferences(SETTINGS, MODE_PRIVATE)

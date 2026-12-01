@@ -37,15 +37,22 @@ public final class WatchConnectionService extends Service {
     static final int CALL_MODULE = 80, CALL_ANSWER = 1, CALL_REJECT = 2;
     private static final int RINGING = 103, ANSWERED = 100, ENDED = 101;
     private boolean incomingCall;
+    private boolean ringingFromNotification;
     private String callerName;
     private String callerNotificationKey;
     private long callerReportedAt;
     private boolean callerSent;
+    private int detachedCallSequence = 32768;
+    private byte[] detachedCallFrame;
+    private int detachedCallOffset;
+    private final java.util.ArrayDeque<byte[]> detachedCalls = new java.util.ArrayDeque<>();
+    private final Runnable detachedCallTimeout = () -> finishDetachedCall(false);
     private final Runnable publishCaller = () -> sendCaller();
     private final android.content.BroadcastReceiver callReceiver = new android.content.BroadcastReceiver() {
         @Override public void onReceive(android.content.Context context, Intent intent) {
             String state = intent.getStringExtra(android.telephony.TelephonyManager.EXTRA_STATE);
             if (android.telephony.TelephonyManager.EXTRA_STATE_RINGING.equals(state)) {
+                ringingFromNotification = false;
                 if (incomingCall) return;
                 incomingCall = true;
                 callerSent = false;
@@ -55,14 +62,10 @@ public final class WatchConnectionService extends Service {
                 }
                 if (callerName != null) sendCaller();
                 else main.postDelayed(publishCaller, 2500);
-            } else if (incomingCall) {
-                incomingCall = false;
-                callerName = null;
-                callerNotificationKey = null;
-                main.removeCallbacks(publishCaller);
-                if (callerSent && callObserver != null)
-                    callObserver.send(android.telephony.TelephonyManager.EXTRA_STATE_OFFHOOK.equals(state)
-                            ? ANSWERED : ENDED, new byte[0]);
+            } else if (android.telephony.TelephonyManager.EXTRA_STATE_IDLE.equals(state)
+                    || android.telephony.TelephonyManager.EXTRA_STATE_OFFHOOK.equals(state)) {
+                finishIncomingCall(android.telephony.TelephonyManager.EXTRA_STATE_OFFHOOK.equals(state)
+                        ? ANSWERED : ENDED);
             }
         }
     };
@@ -77,13 +80,17 @@ public final class WatchConnectionService extends Service {
     }
 
     static void reportCaller(String key, String name) {
-        if (name.trim().isEmpty()) return;
         WatchConnectionService service = running;
         if (service != null) service.main.post(() -> {
-            service.callerName = name.trim();
+            service.callerName = name.trim().isEmpty() ? null : name.trim();
             service.callerNotificationKey = key;
             service.callerReportedAt = android.os.SystemClock.elapsedRealtime();
-            if (service.incomingCall && !service.callerSent) {
+            if (!service.incomingCall) {
+                service.incomingCall = true;
+                service.ringingFromNotification = true;
+                service.callerSent = false;
+            }
+            if (!service.callerSent) {
                 service.main.removeCallbacks(service.publishCaller);
                 service.sendCaller();
             }
@@ -94,6 +101,7 @@ public final class WatchConnectionService extends Service {
         WatchConnectionService service = running;
         if (service != null) service.main.post(() -> {
             if (key.equals(service.callerNotificationKey)) {
+                if (service.ringingFromNotification) service.finishIncomingCall(ENDED);
                 service.callerName = null;
                 service.callerNotificationKey = null;
             }
@@ -101,13 +109,65 @@ public final class WatchConnectionService extends Service {
     }
 
     private void sendCaller() {
-        if (!incomingCall || callerSent || !cameraLinkApproved || callObserver == null) return;
+        if (!incomingCall || callerSent || !cameraLinkApproved) return;
         String name = callerName == null ? "Incoming call" : callerName;
         android.util.Log.d("GoWatchCalls", "Sending incoming call, caller label present: " + (callerName != null));
         int length = Math.min(48, name.codePointCount(0, name.length()));
         name = name.substring(0, name.offsetByCodePoints(0, length));
-        callObserver.send(RINGING, name.getBytes(java.nio.charset.StandardCharsets.UTF_8));
-        callerSent = true;
+        callerSent = sendCallFrame(RINGING, name.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    }
+
+    private void finishIncomingCall(int command) {
+        if (!incomingCall) return;
+        incomingCall = false;
+        ringingFromNotification = false;
+        callerName = null;
+        callerNotificationKey = null;
+        main.removeCallbacks(publishCaller);
+        if (callerSent) sendCallFrame(command, new byte[0]);
+        callerSent = false;
+    }
+
+    private boolean sendCallFrame(int command, byte[] payload) {
+        if (!cameraLinkApproved || link == null) return false;
+        if (callObserver != null) {
+            callObserver.send(command, payload);
+            return true;
+        }
+        detachedCallSequence = detachedCallSequence == 65535 ? 32768 : detachedCallSequence + 1;
+        detachedCalls.add(MainActivity.watchRequestFrame(CALL_MODULE, command, detachedCallSequence, payload));
+        if (detachedCallFrame == null) startDetachedCall();
+        return true;
+    }
+
+    private void startDetachedCall() {
+        detachedCallFrame = detachedCalls.poll();
+        if (detachedCallFrame == null) return;
+        detachedCallOffset = 0;
+        main.postDelayed(detachedCallTimeout, 4500);
+        writeDetachedCallFragment();
+    }
+
+    private void writeDetachedCallFragment() {
+        if (detachedCallFrame == null || detachedCallOffset >= detachedCallFrame.length || link == null) return;
+        BluetoothGattService service = link.getService(MainActivity.WATCH_SERVICE);
+        BluetoothGattCharacteristic write = service == null ? null : service.getCharacteristic(MainActivity.WATCH_WRITE);
+        int end = Math.min(detachedCallFrame.length, detachedCallOffset + 20);
+        byte[] part = java.util.Arrays.copyOfRange(detachedCallFrame, detachedCallOffset, end);
+        detachedCallOffset = end;
+        if (write == null || !MainActivity.writeBatteryPacket(link, write, part,
+                (write.getProperties() & BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE) != 0
+                        ? BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+                        : BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT)) finishDetachedCall(false);
+    }
+
+    private void finishDetachedCall(boolean accepted) {
+        if (detachedCallFrame == null) return;
+        android.util.Log.i("GoWatchCalls", "Background call command " + (detachedCallFrame[21] & 255)
+                + (accepted ? " accepted" : " failed"));
+        main.removeCallbacks(detachedCallTimeout);
+        detachedCallFrame = null;
+        startDetachedCall();
     }
 
     private void handleCallCommand(int command) {
@@ -292,6 +352,10 @@ public final class WatchConnectionService extends Service {
         cameraLinkApproved = false;
         pendingCameraUntil = 0;
         detachedFrame = new byte[0];
+        detachedCallFrame = null;
+        detachedCalls.clear();
+        main.removeCallbacks(detachedCallTimeout);
+        callerSent = false;
         if (old != null) {
             try {
                 old.close();
@@ -313,11 +377,21 @@ public final class WatchConnectionService extends Service {
         if (size >= 18 && size <= 512 && detachedFrame.length < size) return;
         byte[] packet = detachedFrame;
         detachedFrame = new byte[0];
+        if (size == 18 && packet.length == 18 && packet[12] == 1 && detachedCallFrame != null
+                && MainActivity.unsignedShort(packet, 16) == MainActivity.unsignedShort(detachedCallFrame, 16)) {
+            finishDetachedCall(packet[13] == 0);
+            return;
+        }
         if (size < 24 || size > 512 || packet.length != size
                 || MainActivity.unsignedShort(packet, 0) != 0xabba
                 || MainActivity.unsignedShort(packet, 14) != MainActivity.crc16(packet, 18, size)) return;
         int module = packet[20] & 255;
         int command = packet[21] & 255;
+        if (module == CALL_MODULE && (command == CALL_ANSWER || command == CALL_REJECT)) {
+            MainActivity.acknowledgeWatchFrame(link, packet);
+            handleCallCommand(command);
+            return;
+        }
         if (module == FIND_MODULE && (command == FIND_START || command == FIND_CANCEL)) {
             MainActivity.acknowledgeWatchFrame(link, packet);
             handleFindPhone(command);
@@ -399,7 +473,7 @@ public final class WatchConnectionService extends Service {
                 BluetoothGattCharacteristic characteristic, byte[] value) {
             main.post(() -> {
                 if (link != connection) return;
-                if (ui != null) ui.onCharacteristicChanged(connection, characteristic, value);
+                if (ui != null && detachedCallFrame == null) ui.onCharacteristicChanged(connection, characteristic, value);
                 else receiveDetachedCommand(characteristic, value);
             });
         }
@@ -420,8 +494,15 @@ public final class WatchConnectionService extends Service {
 
         @Override public void onCharacteristicWrite(BluetoothGatt connection,
                 BluetoothGattCharacteristic characteristic, int result) {
-            main.post(() -> { if (link == connection && ui != null)
-                ui.onCharacteristicWrite(connection, characteristic, result); });
+            main.post(() -> {
+                if (link != connection) return;
+                if (detachedCallFrame != null && MainActivity.WATCH_WRITE.equals(characteristic.getUuid())) {
+                    if (result == BluetoothGatt.GATT_SUCCESS) writeDetachedCallFragment();
+                    else finishDetachedCall(false);
+                } else if (ui != null) {
+                    ui.onCharacteristicWrite(connection, characteristic, result);
+                }
+            });
         }
     };
 }

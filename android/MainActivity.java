@@ -34,8 +34,8 @@ public final class MainActivity extends Activity {
     private static final UUID MEASUREMENT = uuid("2a37");
     private static final UUID CLIENT_CONFIG = uuid("2902");
 
-    private static final UUID WATCH_SERVICE = UUID.fromString("bfcce9a0-e479-11e3-ac10-0800200c9a66");
-    private static final UUID WATCH_WRITE = UUID.fromString("bfcce9a1-e479-11e3-ac10-0800200c9a66");
+    static final UUID WATCH_SERVICE = UUID.fromString("bfcce9a0-e479-11e3-ac10-0800200c9a66");
+    static final UUID WATCH_WRITE = UUID.fromString("bfcce9a1-e479-11e3-ac10-0800200c9a66");
     static final UUID WATCH_NOTIFY = UUID.fromString("bfcce9a2-e479-11e3-ac10-0800200c9a66");
     private static final int PROTOCOL_MODULE = 64;
     private static final int PROTOCOL_VERSION_COMMAND = 2;
@@ -2571,6 +2571,14 @@ public final class MainActivity extends Activity {
         int sequence = batterySequence;
         waitingForScreenTimeoutReply = module == SETTINGS_MODULE && command == SCREEN_TIMEOUT_COMMAND;
         android.util.Log.i("GoWatchBattery", "Request " + module + "/" + command + ", sequence " + sequence);
+        boolean withoutResponse = (write.getProperties() & BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE) != 0;
+        int type = withoutResponse ? BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+                : BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT;
+        batteryWriteRemainder = watchRequestFrame(module, command, sequence, data);
+        writeNextWatchFragment(connection, write, type);
+    }
+
+    static byte[] watchRequestFrame(int module, int command, int sequence, byte[] data) {
         byte[] packet = new byte[24 + data.length];
         packet[0] = (byte) 0xba;
         packet[1] = (byte) 0xab;
@@ -2586,11 +2594,7 @@ public final class MainActivity extends Activity {
         int crc = crc16(packet, 18, packet.length);
         packet[14] = (byte) crc;
         packet[15] = (byte) (crc >>> 8);
-        boolean withoutResponse = (write.getProperties() & BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE) != 0;
-        int type = withoutResponse ? BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
-                : BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT;
-        batteryWriteRemainder = packet;
-        writeNextWatchFragment(connection, write, type);
+        return packet;
     }
 
     private byte[] batteryWriteRemainder;
@@ -2608,7 +2612,7 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private static boolean writeBatteryPacket(BluetoothGatt connection, BluetoothGattCharacteristic write,
+    static boolean writeBatteryPacket(BluetoothGatt connection, BluetoothGattCharacteristic write,
                                        byte[] data, int type) {
         if (Build.VERSION.SDK_INT >= 33) {
             return connection.writeCharacteristic(write, data, type) == BluetoothStatusCodes.SUCCESS;

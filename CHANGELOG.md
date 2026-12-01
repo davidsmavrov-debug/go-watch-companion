@@ -7,3 +7,4 @@
 - Adds a dial gallery, overlay-matched artwork, and a 240 × 240 personal background crop editor.
 - Adds a rolling 31-day history window and localized interface text in 28 languages in addition to English.
 - Syncs enabled notification categories to the watch before forwarding alerts, including after pairing or changing the app selection.
+- Forwards incoming calls and caller ID using the Android dialer notification when the phone-state broadcast does not arrive.
