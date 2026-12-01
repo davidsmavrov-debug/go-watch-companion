@@ -30,6 +30,7 @@ The phone remembers the custom background last sent for each dial. The watch rep
 - **Nearby devices** connects the phone and watch. The connected-device service supports Bluetooth operations while Android allows it to run.
 - **Notification access** lets the companion forward notifications from selected apps over Bluetooth. Enable it from **Watch → Notifications**, then choose the apps you want. Android has to post a notification before it can be forwarded. If Android blocks notification access as a restricted setting, review the restriction on the companion's Android App info screen.
 - **Phone permissions** enable call alerts and supported actions. Android and the watch firmware determine which caller information and controls are available.
+- **Contacts** lets the app resolve a caller number to a saved name when Android supplies the number. The lookup stays on the phone.
 - **Camera access** lets the watch trigger the phone camera. Photos are saved locally under `Pictures/GO Watch`. Complete watch camera setup in the app to enable the supported background launch.
 - **Location** is used to resolve your weather location. Android's location and geocoding providers may use the network, and forecast requests send location coordinates to [Open-Meteo](https://open-meteo.com/).
 - Activity history and the current personal dial crop are stored on the phone. The app prunes expired history on launch and sync, and replaces the personal crop when a new one is successfully transferred. Uninstalling or clearing app data removes these local records.

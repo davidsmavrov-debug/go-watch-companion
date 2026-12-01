@@ -2224,7 +2224,8 @@ public final class MainActivity extends Activity {
     private void requestWatchPermissions() {
         java.util.List<String> needed = new java.util.ArrayList<>();
         for (String permission : new String[]{Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.CAMERA,
-                Manifest.permission.READ_PHONE_STATE, Manifest.permission.ANSWER_PHONE_CALLS}) {
+                Manifest.permission.READ_PHONE_STATE, Manifest.permission.READ_CONTACTS,
+                Manifest.permission.ANSWER_PHONE_CALLS}) {
             if (checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED) needed.add(permission);
         }
         if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {

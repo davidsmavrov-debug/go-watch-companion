@@ -138,16 +138,26 @@ public final class WatchNotifications extends NotificationListenerService {
         boolean missedCall = phoneApp && (Notification.CATEGORY_MISSED_CALL.equals(note.category)
                 || (channel != null && channel.toLowerCase(java.util.Locale.ROOT)
                         .replaceAll("[^a-z]", "").contains("missedcall")));
-        if (phoneApp && !missedCall && incomingCall(note)) {
+        boolean ringing = incomingCall(note);
+        if (phoneApp && !missedCall && (ringing || Notification.CATEGORY_CALL.equals(note.category))) {
             android.app.Person person = note.extras.getParcelable(Notification.EXTRA_CALL_PERSON);
-            CharSequence caller = person == null ? null : person.getName();
-            if ((caller == null || caller.length() == 0) && person != null && person.getUri() != null
-                    && person.getUri().startsWith("tel:"))
-                caller = android.net.Uri.parse(person.getUri()).getSchemeSpecificPart();
-            if (caller == null || caller.length() == 0) caller = note.extras.getCharSequence(Notification.EXTRA_TITLE);
+            if (person == null) {
+                java.util.ArrayList<android.app.Person> people = note.extras.getParcelableArrayList(Notification.EXTRA_PEOPLE_LIST);
+                if (people != null && !people.isEmpty()) person = people.get(0);
+            }
+            CharSequence title = note.extras.getCharSequence(Notification.EXTRA_TITLE);
+            CharSequence caller = person == null || android.text.TextUtils.isEmpty(person.getName()) ? title : person.getName();
+            String number = person != null && person.getUri() != null && person.getUri().startsWith("tel:")
+                    ? android.net.Uri.parse(person.getUri()).getSchemeSpecificPart() : null;
+            if (number == null && caller != null && caller.toString().matches("[+0-9(). -]{3,30}"))
+                number = caller.toString();
+            String contact = WatchConnectionService.contactName(this, number);
+            if (contact != null) caller = contact;
+            else if (android.text.TextUtils.isEmpty(caller) && number != null) caller = number;
+            if (caller != null && "Incoming call".equalsIgnoreCase(caller.toString().trim())) caller = null;
             android.util.Log.d("GoWatchCalls", "Incoming notification from " + app
                     + ", caller label present: " + (caller != null && caller.length() > 0));
-            WatchConnectionService.reportCaller(posted.getKey(), caller == null ? "" : caller.toString());
+            WatchConnectionService.reportCaller(posted.getKey(), caller == null ? "" : caller.toString(), ringing);
             return;
         }
         if (app.equals(getPackageName()) || !getSharedPreferences(SETTINGS, MODE_PRIVATE)

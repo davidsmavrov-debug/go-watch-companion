@@ -42,6 +42,7 @@ public final class WatchConnectionService extends Service {
     private String callerNotificationKey;
     private long callerReportedAt;
     private boolean callerSent;
+    private boolean sentCallerName;
     private int detachedCallSequence = 32768;
     private byte[] detachedCallFrame;
     private int detachedCallOffset;
@@ -60,6 +61,9 @@ public final class WatchConnectionService extends Service {
                     callerName = null;
                     callerNotificationKey = null;
                 }
+                String number = intent.getStringExtra(android.telephony.TelephonyManager.EXTRA_INCOMING_NUMBER);
+                String contact = contactName(WatchConnectionService.this, number);
+                if (contact != null) callerName = contact;
                 if (callerName != null) sendCaller();
                 else main.postDelayed(publishCaller, 2500);
             } else if (android.telephony.TelephonyManager.EXTRA_STATE_IDLE.equals(state)
@@ -79,10 +83,26 @@ public final class WatchConnectionService extends Service {
         else registerReceiver(callReceiver, filter);
     }
 
-    static void reportCaller(String key, String name) {
+    static String contactName(android.content.Context context, String number) {
+        if (number == null || number.trim().isEmpty()
+                || context.checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED)
+            return null;
+        android.net.Uri lookup = android.net.Uri.withAppendedPath(
+                android.provider.ContactsContract.PhoneLookup.CONTENT_FILTER_URI, android.net.Uri.encode(number));
+        String column = android.provider.ContactsContract.PhoneLookup.DISPLAY_NAME;
+        try (android.database.Cursor match = context.getContentResolver().query(
+                lookup, new String[]{column}, null, null, null)) {
+            return match != null && match.moveToFirst() ? match.getString(0) : null;
+        } catch (SecurityException unavailable) {
+            return null;
+        }
+    }
+
+    static void reportCaller(String key, String name, boolean ringing) {
         WatchConnectionService service = running;
         if (service != null) service.main.post(() -> {
-            service.callerName = name.trim().isEmpty() ? null : name.trim();
+            if (!ringing && !service.incomingCall) return;
+            if (!name.trim().isEmpty()) service.callerName = name.trim();
             service.callerNotificationKey = key;
             service.callerReportedAt = android.os.SystemClock.elapsedRealtime();
             if (!service.incomingCall) {
@@ -90,9 +110,12 @@ public final class WatchConnectionService extends Service {
                 service.ringingFromNotification = true;
                 service.callerSent = false;
             }
-            if (!service.callerSent) {
+            if (service.callerName != null && (!service.callerSent || !service.sentCallerName)) {
+                service.callerSent = false;
                 service.main.removeCallbacks(service.publishCaller);
                 service.sendCaller();
+            } else if (!service.callerSent && !service.main.hasCallbacks(service.publishCaller)) {
+                service.main.postDelayed(service.publishCaller, 2500);
             }
         });
     }
@@ -115,6 +138,7 @@ public final class WatchConnectionService extends Service {
         int length = Math.min(48, name.codePointCount(0, name.length()));
         name = name.substring(0, name.offsetByCodePoints(0, length));
         callerSent = sendCallFrame(RINGING, name.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        sentCallerName = callerSent && callerName != null;
     }
 
     private void finishIncomingCall(int command) {
