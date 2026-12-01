@@ -1,0 +1,8 @@
+# Changelog
+
+## 1.0.0
+
+- First standalone release for the GO WATCH SM-03.
+- Restores local Bluetooth pairing, clock and alarm sync, activity and heart-rate history, weather, notifications, and remote controls.
+- Adds a dial gallery, overlay-matched artwork, and a 240 × 240 personal background crop editor.
+- Adds a rolling 31-day history window and localized interface text in 28 languages in addition to English.

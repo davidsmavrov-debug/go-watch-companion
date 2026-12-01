@@ -1,0 +1,427 @@
+package org.gowatch.recovery;
+
+import android.Manifest;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.Service;
+import android.bluetooth.*;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.content.pm.ServiceInfo;
+import android.os.Binder;
+import android.os.Build;
+import android.os.Handler;
+import android.os.IBinder;
+import android.os.Looper;
+
+public final class WatchConnectionService extends Service {
+    static final String ADDRESS = "watchAddress";
+    static final int FIND_MODULE = 82, FIND_START = 1, FIND_RESULT = 2, FIND_CANCEL = 3;
+    private android.os.Vibrator finderVibrator;
+    private static final String CHANNEL = "watch_connection";
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final Runnable retry = () -> connect();
+    private final Runnable timeout = () -> lost();
+    private final ConnectionBinder binder = new ConnectionBinder();
+    private BluetoothGatt link;
+    private String address;
+    private boolean ready;
+    private int attempts;
+    private Observer observer;
+    private BluetoothGattCallback ui;
+    private java.util.function.BiConsumer<Integer, byte[]> notificationObserver;
+    interface CallObserver { void send(int command, byte[] payload); }
+    private CallObserver callObserver;
+    static final int CALL_MODULE = 80, CALL_ANSWER = 1, CALL_REJECT = 2;
+    private static final int RINGING = 103, ANSWERED = 100, ENDED = 101;
+    private boolean incomingCall;
+    private String callerName;
+    private String callerNotificationKey;
+    private long callerReportedAt;
+    private boolean callerSent;
+    private final Runnable publishCaller = () -> sendCaller();
+    private final android.content.BroadcastReceiver callReceiver = new android.content.BroadcastReceiver() {
+        @Override public void onReceive(android.content.Context context, Intent intent) {
+            String state = intent.getStringExtra(android.telephony.TelephonyManager.EXTRA_STATE);
+            if (android.telephony.TelephonyManager.EXTRA_STATE_RINGING.equals(state)) {
+                if (incomingCall) return;
+                incomingCall = true;
+                callerSent = false;
+                if (android.os.SystemClock.elapsedRealtime() - callerReportedAt > 3000) {
+                    callerName = null;
+                    callerNotificationKey = null;
+                }
+                if (callerName != null) sendCaller();
+                else main.postDelayed(publishCaller, 2500);
+            } else if (incomingCall) {
+                incomingCall = false;
+                callerName = null;
+                callerNotificationKey = null;
+                main.removeCallbacks(publishCaller);
+                if (callerSent && callObserver != null)
+                    callObserver.send(android.telephony.TelephonyManager.EXTRA_STATE_OFFHOOK.equals(state)
+                            ? ANSWERED : ENDED, new byte[0]);
+            }
+        }
+    };
+    private static WatchConnectionService running;
+
+    @Override public void onCreate() {
+        super.onCreate();
+        running = this;
+        android.content.IntentFilter filter = new android.content.IntentFilter(android.telephony.TelephonyManager.ACTION_PHONE_STATE_CHANGED);
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(callReceiver, filter, RECEIVER_EXPORTED);
+        else registerReceiver(callReceiver, filter);
+    }
+
+    static void reportCaller(String key, String name) {
+        if (name.trim().isEmpty()) return;
+        WatchConnectionService service = running;
+        if (service != null) service.main.post(() -> {
+            service.callerName = name.trim();
+            service.callerNotificationKey = key;
+            service.callerReportedAt = android.os.SystemClock.elapsedRealtime();
+            if (service.incomingCall && !service.callerSent) {
+                service.main.removeCallbacks(service.publishCaller);
+                service.sendCaller();
+            }
+        });
+    }
+
+    static void removeCaller(String key) {
+        WatchConnectionService service = running;
+        if (service != null) service.main.post(() -> {
+            if (key.equals(service.callerNotificationKey)) {
+                service.callerName = null;
+                service.callerNotificationKey = null;
+            }
+        });
+    }
+
+    private void sendCaller() {
+        if (!incomingCall || callerSent || !cameraLinkApproved || callObserver == null) return;
+        String name = callerName == null ? "Incoming call" : callerName;
+        android.util.Log.d("GoWatchCalls", "Sending incoming call, caller label present: " + (callerName != null));
+        int length = Math.min(48, name.codePointCount(0, name.length()));
+        name = name.substring(0, name.offsetByCodePoints(0, length));
+        callObserver.send(RINGING, name.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        callerSent = true;
+    }
+
+    private void handleCallCommand(int command) {
+        if (!incomingCall || !callerSent || checkSelfPermission(Manifest.permission.ANSWER_PHONE_CALLS)
+                != PackageManager.PERMISSION_GRANTED) return;
+        android.telecom.TelecomManager phone = getSystemService(android.telecom.TelecomManager.class);
+        if (phone == null) return;
+        try {
+            if (command == CALL_ANSWER) phone.acceptRingingCall();
+            else if (command == CALL_REJECT) phone.endCall();
+        } catch (SecurityException denied) {
+            android.util.Log.w("GoWatchCalls", "Android declined watch call control");
+        }
+    }
+
+    static void forwardNotification(int command, byte[] payload) {
+        WatchConnectionService service = running;
+        if (service != null) service.main.post(() -> {
+            if (service.cameraLinkApproved && service.notificationObserver != null)
+                service.notificationObserver.accept(command, payload);
+        });
+    }
+    private boolean cameraLinkApproved;
+    private long pendingCameraUntil;
+    private byte[] detachedFrame = new byte[0];
+
+    interface Observer {
+        void changed(BluetoothGatt link, boolean ready);
+    }
+
+    final class ConnectionBinder extends Binder {
+        void controlCall(int command) { handleCallCommand(command); }
+        void findPhone(int command) {
+            handleFindPhone(command);
+        }
+
+        boolean stopFindingPhone() {
+            return stopFinder();
+        }
+
+        void approveCameraLink(BluetoothGatt connection) {
+            if (link == connection) {
+                cameraLinkApproved = true;
+                sendCaller();
+            }
+        }
+
+        boolean takeCameraRequest() {
+            boolean pending = pendingCameraUntil > android.os.SystemClock.elapsedRealtime();
+            pendingCameraUntil = 0;
+            return pending;
+        }
+
+        void observe(Observer listener, BluetoothGattCallback callback, java.util.function.BiConsumer<Integer, byte[]> notifications,
+                     CallObserver calls) {
+            observer = listener;
+            ui = callback;
+            notificationObserver = notifications;
+            callObserver = calls;
+            publish();
+        }
+
+        void detach(BluetoothGattCallback callback) {
+            if (ui != callback) return;
+            observer = null;
+            ui = null;
+            notificationObserver = null;
+            callObserver = null;
+        }
+    }
+
+    private void handleFindPhone(int command) {
+        if (command == FIND_CANCEL) {
+            stopFinder();
+        } else if (command == FIND_START && finderVibrator == null) {
+            android.os.Vibrator vibrator = getSystemService(android.os.VibratorManager.class).getDefaultVibrator();
+            if (!vibrator.hasVibrator()) return;
+            android.os.VibrationEffect effect = android.os.VibrationEffect.createWaveform(new long[]{0, 850, 150}, 0);
+            if (Build.VERSION.SDK_INT >= 33) {
+                vibrator.vibrate(effect, android.os.VibrationAttributes.createForUsage(android.os.VibrationAttributes.USAGE_ALARM));
+            } else {
+                vibrator.vibrate(effect, new android.media.AudioAttributes.Builder()
+                        .setUsage(android.media.AudioAttributes.USAGE_ALARM).build());
+            }
+            finderVibrator = vibrator;
+            android.util.Log.i("GoWatchFinder", "Vibration started");
+        }
+    }
+
+    private boolean stopFinder() {
+        if (finderVibrator == null) return false;
+        finderVibrator.cancel();
+        finderVibrator = null;
+        android.util.Log.i("GoWatchFinder", "Vibration stopped");
+        return true;
+    }
+
+    @Override public IBinder onBind(Intent intent) {
+        return binder;
+    }
+
+    @Override public int onStartCommand(Intent intent, int flags, int id) {
+        if (checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+        if (intent != null && intent.hasExtra(ADDRESS)) {
+            address = intent.getStringExtra(ADDRESS);
+            getSharedPreferences(CHANNEL, MODE_PRIVATE).edit().putString(ADDRESS, address).apply();
+        } else if (address == null) {
+            address = getSharedPreferences(CHANNEL, MODE_PRIVATE).getString(ADDRESS, null);
+        }
+        NotificationManager manager = getSystemService(NotificationManager.class);
+        manager.createNotificationChannel(new NotificationChannel(CHANNEL, "Watch connection",
+                NotificationManager.IMPORTANCE_LOW));
+        startForeground(1, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE);
+        if (address == null) {
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+        if (link == null && !main.hasCallbacks(retry)) connect();
+        return START_STICKY;
+    }
+
+    private Notification notification() {
+        PendingIntent open = PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class),
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        return new Notification.Builder(this, CHANNEL)
+                .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
+                .setContentTitle("GO Watch Companion")
+                .setContentText(ready ? "Watch connected" : "Waiting for your watch")
+                .setContentIntent(open).setOngoing(true).build();
+    }
+
+    private void connect() {
+        if (link != null || address == null) return;
+        if (checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
+            stopSelf();
+            return;
+        }
+        BluetoothAdapter adapter = getSystemService(BluetoothManager.class).getAdapter();
+        if (adapter == null || !adapter.isEnabled()) {
+            lost();
+            return;
+        }
+        try {
+            BluetoothDevice device = adapter.getRemoteDevice(address);
+            if (device.getBondState() != BluetoothDevice.BOND_BONDED) {
+                stopSelf();
+                return;
+            }
+            link = device.connectGatt(this, false, callback, BluetoothDevice.TRANSPORT_LE);
+        } catch (IllegalArgumentException | SecurityException unavailable) {
+            stopSelf();
+            return;
+        }
+        if (link == null) lost();
+        else {
+            publish();
+            main.postDelayed(timeout, 20000);
+        }
+    }
+
+    private void publish() {
+        if (observer != null) observer.changed(link, ready);
+    }
+
+    private void lost() {
+        main.removeCallbacks(timeout);
+        closeLink();
+        getSystemService(NotificationManager.class).notify(1, notification());
+        publish();
+        main.removeCallbacks(retry);
+        main.postDelayed(retry, 2000L << Math.min(5, attempts));
+        if (attempts < 5) attempts++;
+    }
+
+    private void closeLink() {
+        BluetoothGatt old = link;
+        link = null;
+        ready = false;
+        cameraLinkApproved = false;
+        pendingCameraUntil = 0;
+        detachedFrame = new byte[0];
+        if (old != null) {
+            try {
+                old.close();
+            } catch (SecurityException revoked) {
+                // Android has already revoked access to the link.
+            }
+        }
+    }
+
+    private void receiveDetachedCommand(BluetoothGattCharacteristic characteristic, byte[] value) {
+        if (!cameraLinkApproved || !MainActivity.WATCH_NOTIFY.equals(characteristic.getUuid())
+                || value == null || value.length == 0) return;
+        if (detachedFrame.length == 0 && (value[0] & 255) != 0xba) return;
+        int offset = detachedFrame.length;
+        detachedFrame = java.util.Arrays.copyOf(detachedFrame, offset + value.length);
+        System.arraycopy(value, 0, detachedFrame, offset, value.length);
+        if (detachedFrame.length < 18) return;
+        int size = MainActivity.unsignedShort(detachedFrame, 2) + 10;
+        if (size >= 18 && size <= 512 && detachedFrame.length < size) return;
+        byte[] packet = detachedFrame;
+        detachedFrame = new byte[0];
+        if (size < 24 || size > 512 || packet.length != size
+                || MainActivity.unsignedShort(packet, 0) != 0xabba
+                || MainActivity.unsignedShort(packet, 14) != MainActivity.crc16(packet, 18, size)) return;
+        int module = packet[20] & 255;
+        int command = packet[21] & 255;
+        if (module == FIND_MODULE && (command == FIND_START || command == FIND_CANCEL)) {
+            MainActivity.acknowledgeWatchFrame(link, packet);
+            handleFindPhone(command);
+            return;
+        }
+        if (module == WatchMedia.MODULE) {
+            int payloadSize = MainActivity.unsignedShort(packet, 22);
+            if (payloadSize > packet.length - 24) return;
+            MainActivity.acknowledgeWatchFrame(link, packet);
+            if (WatchMedia.accepts(command, payloadSize))
+                WatchMedia.handle(this, command, payloadSize > 0 ? packet[24] & 255 : -1);
+            return;
+        }
+        if (module != WatchCamera.MODULE || command != WatchCamera.OPEN
+                || checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED
+                || getSystemService(android.app.KeyguardManager.class).isKeyguardLocked()
+                || !CameraCompanion.approved(this)) return;
+        MainActivity.acknowledgeWatchFrame(link, packet);
+        pendingCameraUntil = android.os.SystemClock.elapsedRealtime() + 15000;
+        startActivity(new Intent(this, MainActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP));
+    }
+
+    @Override public void onDestroy() {
+        unregisterReceiver(callReceiver);
+        if (running == this) running = null;
+        stopFinder();
+        main.removeCallbacksAndMessages(null);
+        closeLink();
+        publish();
+        observer = null;
+        ui = null;
+        stopForeground(STOP_FOREGROUND_REMOVE);
+        super.onDestroy();
+    }
+
+    private final BluetoothGattCallback callback = new BluetoothGattCallback() {
+        @Override public void onConnectionStateChange(BluetoothGatt connection, int result, int state) {
+            main.post(() -> {
+                if (link != connection) return;
+                if (result != BluetoothGatt.GATT_SUCCESS || state == BluetoothProfile.STATE_DISCONNECTED) {
+                    lost();
+                } else if (state == BluetoothProfile.STATE_CONNECTED && !connection.discoverServices()) {
+                    lost();
+                }
+            });
+        }
+
+        @Override public void onServicesDiscovered(BluetoothGatt connection, int result) {
+            main.post(() -> {
+                if (link != connection) return;
+                if (result != BluetoothGatt.GATT_SUCCESS) {
+                    lost();
+                    return;
+                }
+                main.removeCallbacks(timeout);
+                attempts = 0;
+                ready = true;
+                getSystemService(NotificationManager.class).notify(1, notification());
+                publish();
+            });
+        }
+
+        @Override public void onCharacteristicRead(BluetoothGatt connection,
+                BluetoothGattCharacteristic characteristic, byte[] value, int result) {
+            main.post(() -> { if (link == connection && ui != null)
+                ui.onCharacteristicRead(connection, characteristic, value, result); });
+        }
+
+        @Override public void onCharacteristicRead(BluetoothGatt connection,
+                BluetoothGattCharacteristic characteristic, int result) {
+            if (Build.VERSION.SDK_INT < 33) {
+                byte[] value = characteristic.getValue();
+                onCharacteristicRead(connection, characteristic, value == null ? null : value.clone(), result);
+            }
+        }
+
+        @Override public void onCharacteristicChanged(BluetoothGatt connection,
+                BluetoothGattCharacteristic characteristic, byte[] value) {
+            main.post(() -> {
+                if (link != connection) return;
+                if (ui != null) ui.onCharacteristicChanged(connection, characteristic, value);
+                else receiveDetachedCommand(characteristic, value);
+            });
+        }
+
+        @Override public void onCharacteristicChanged(BluetoothGatt connection,
+                BluetoothGattCharacteristic characteristic) {
+            if (Build.VERSION.SDK_INT < 33) {
+                byte[] value = characteristic.getValue();
+                onCharacteristicChanged(connection, characteristic, value == null ? null : value.clone());
+            }
+        }
+
+        @Override public void onDescriptorWrite(BluetoothGatt connection,
+                BluetoothGattDescriptor descriptor, int result) {
+            main.post(() -> { if (link == connection && ui != null)
+                ui.onDescriptorWrite(connection, descriptor, result); });
+        }
+
+        @Override public void onCharacteristicWrite(BluetoothGatt connection,
+                BluetoothGattCharacteristic characteristic, int result) {
+            main.post(() -> { if (link == connection && ui != null)
+                ui.onCharacteristicWrite(connection, characteristic, result); });
+        }
+    };
+}

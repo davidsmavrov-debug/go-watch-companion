@@ -1,0 +1,8 @@
+/build/
+/dist/
+*.apk
+*.idsig
+*.jks
+*.keystore
+*.p12
+.env
