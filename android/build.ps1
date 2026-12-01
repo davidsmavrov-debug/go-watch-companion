@@ -28,7 +28,7 @@ try {
     $dex = (New-Item -ItemType Directory -Path (Join-Path $temp 'dex')).FullName
     $unsigned = Join-Path $temp 'unsigned.apk'
     $aligned = Join-Path $temp 'aligned.apk'
-    $signed = Join-Path $temp 'GO-Watch-Companion-1.0.1.apk'
+    $signed = Join-Path $temp 'GO-Watch-Companion-1.0.0.apk'
     $resources = Join-Path $temp 'resources.zip'
     Invoke-Checked (Join-Path $BuildTools 'aapt2.exe') @('compile','--dir',(Join-Path $PSScriptRoot 'res'),'-o',$resources)
     Invoke-Checked (Join-Path $BuildTools 'aapt2.exe') @('link','-o',$unsigned,'-I',$AndroidJar,'--manifest',(Join-Path $PSScriptRoot 'AndroidManifest.xml'),$resources)
