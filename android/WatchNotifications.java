@@ -12,7 +12,7 @@ import java.time.ZoneId;
 import java.time.ZonedDateTime;
 
 public final class WatchNotifications extends NotificationListenerService {
-    static final int MODULE = 81, POSTED = 128, REMOVED = 129;
+    static final int MODULE = 81, POSTED = 128, REMOVED = 129, STATUS = 131;
     static final String CHATGPT = "com.openai.chatgpt";
     static final String SETTINGS = "watch_notification_apps";
     private static final int GENERIC_ICON = 6;
@@ -64,6 +64,14 @@ public final class WatchNotifications extends NotificationListenerService {
 
     @Override public void onListenerConnected() {
         listener = this;
+        reloadSelection();
+    }
+
+    private void reloadSelection() {
+        forwarded.clear();
+        navigationMessages.clear();
+        WatchConnectionService.forwardNotification(STATUS, notificationStatus());
+        WatchConnectionService.forwardNotification(REMOVED, new byte[0]);
         StatusBarNotification[] active = getActiveNotifications();
         if (active != null) for (StatusBarNotification notification : active) onNotificationPosted(notification);
     }
@@ -76,9 +84,41 @@ public final class WatchNotifications extends NotificationListenerService {
 
     static void refreshWatch() {
         if (listener == null) return;
+        WatchConnectionService.forwardNotification(STATUS, listener.notificationStatus());
         WatchConnectionService.forwardNotification(REMOVED, new byte[0]);
         for (byte[] packet : listener.forwarded.values())
             WatchConnectionService.forwardNotification(POSTED, packet);
+    }
+
+    static void selectionChanged() {
+        if (listener != null) listener.reloadSelection();
+    }
+
+    private byte[] notificationStatus() {
+        android.content.SharedPreferences settings = getSharedPreferences(SETTINGS, MODE_PRIVATE);
+        java.util.Map<Integer, Boolean> categories = new java.util.TreeMap<>();
+        for (String app : BUILTIN_PACKAGES) {
+            if (app != null) addNotificationCategory(categories, settings, app);
+        }
+        for (String app : settings.getAll().keySet()) {
+            addNotificationCategory(categories, settings, app);
+        }
+        android.telecom.TelecomManager phone = getSystemService(android.telecom.TelecomManager.class);
+        if (phone != null && phone.getDefaultDialerPackage() != null)
+            addNotificationCategory(categories, settings, phone.getDefaultDialerPackage());
+        String sms = android.provider.Telephony.Sms.getDefaultSmsPackage(this);
+        if (sms != null) addNotificationCategory(categories, settings, sms);
+        ByteBuffer payload = ByteBuffer.allocate(3 + 2 * categories.size());
+        payload.put((byte) 85).put((byte) categories.size()).put((byte) categories.size());
+        categories.forEach((icon, selected) -> payload.put(icon.byteValue()).put((byte) (selected ? 1 : 0)));
+        return payload.array();
+    }
+
+    private void addNotificationCategory(java.util.Map<Integer, Boolean> categories,
+            android.content.SharedPreferences settings, String app) {
+        int icon = builtInIcon(app);
+        boolean enabled = settings.getBoolean(app, enabledByDefault(this, app));
+        categories.merge(icon == 0 ? GENERIC_ICON : icon, enabled, (first, second) -> first || second);
     }
 
     private static boolean incomingCall(Notification note) {

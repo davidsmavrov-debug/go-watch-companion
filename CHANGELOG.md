@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.1
+
+- Syncs enabled notification categories to the watch before forwarding alerts, including after pairing or changing the app selection.
+
 ## 1.0.0
 
 - First standalone release for the GO WATCH SM-03.

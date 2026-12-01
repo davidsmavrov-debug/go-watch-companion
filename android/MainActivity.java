@@ -2063,13 +2063,14 @@ public final class MainActivity extends Activity {
                     android.content.SharedPreferences.Editor editor = settings.edit();
                     for (int i = 0; i < packages.size(); i++) editor.putBoolean(packages.get(i), checked[i]);
                     editor.apply();
+                    WatchNotifications.selectionChanged();
                 }).show();
     }
 
     private void addAbout(LinearLayout parent) {
         LinearLayout panel = card(parent, Color.WHITE);
         section(panel, "About");
-        label(panel, "GO Watch Companion 1.0.0", 17).setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        label(panel, "GO Watch Companion 1.0.1", 17).setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         label(panel, "Created by David Mavrov with OpenAI Codex.", 14);
         addAboutLink(panel, "License · GNU GPL v3", "https://www.gnu.org/licenses/gpl-3.0.html");
         addAboutLink(panel, "GitHub", "https://github.com/davidsmavrov-debug/go-watch-companion");
