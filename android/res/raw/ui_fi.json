@@ -1,4 +1,8 @@
 {
+  "Add another watch": "Lisää toinen kello",
+  "Searching for your GO WATCH…": "Etsitään GO WATCH -kelloa…",
+  "Wake the watch and tap Connect to try again.": "Herätä kello ja yritä uudelleen napauttamalla Yhdistä.",
+  "Allow Nearby devices to find your watch.": "Salli lähellä olevien laitteiden käyttö, jotta kello löytyy.",
   "Custom background": "Oma taustakuva",
   "Could not load background image.": "Taustakuvaa ei voitu ladata.",
   " bpm   ·   High ": " bpm · Korkea ",

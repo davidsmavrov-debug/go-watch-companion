@@ -10,3 +10,4 @@
 - Forwards incoming calls and caller ID using the Android dialer notification when the phone-state broadcast does not arrive.
 - Looks up saved contact names on the phone when Android supplies a caller number, and updates the watch if the name arrives after the call alert.
 - Discovers unpaired GO WATCH devices from the companion and lets you select one for first-time pairing.
+- Adds a localized option to pair another watch, including a watch previously paired with a different phone.

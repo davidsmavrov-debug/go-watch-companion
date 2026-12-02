@@ -119,11 +119,16 @@ public final class MainActivity extends Activity {
     private final Runnable clockTimeout = () -> finishClock("The watch did not confirm the time.");
     private boolean resumePending;
     private boolean pairedThisConnection;
+    private boolean pairSelectedWatch;
     private final Runnable sendBatteryAfterNegotiation = () -> {
         if (batteryRequestPending && gatt != null) {
             protocolPending = false;
             String identity = getPreferences(MODE_PRIVATE).getString("localWatchIdentity", null);
-            if (identity != null && !pairedThisConnection) {
+            if (pairSelectedWatch && !pairedThisConnection && !automaticPairingAttempted) {
+                automaticPairingAttempted = true;
+                finishWatchBattery("Pair on your watch to read its battery.");
+                requestWatchPairing();
+            } else if (identity != null && !pairedThisConnection) {
                 byte[] payload = new byte[33];
                 byte[] id = identity.getBytes(java.nio.charset.StandardCharsets.US_ASCII);
                 System.arraycopy(id, 0, payload, 0, id.length);
@@ -332,6 +337,17 @@ public final class MainActivity extends Activity {
             }
         });
         device.addView(connect);
+        Button addWatch = new Button(this);
+        addWatch.setAllCaps(false);
+        addWatch.setText(tr("Add another watch"));
+        addWatch.setOnClickListener(v -> {
+            choosingAnotherWatch = true;
+            connectRequested = true;
+            askedBluetooth = false;
+            askedWatchScan = false;
+            connectWatch();
+        });
+        device.addView(addWatch);
         pairWatch = new Button(this);
         pairWatch.setText(tr("Pair on watch"));
         pairWatch.setAllCaps(false);
@@ -2184,7 +2200,7 @@ public final class MainActivity extends Activity {
     }
 
     private void connectWatch() {
-        if (!connectRequested || !visible || bound || watchScanner != null) return;
+        if (!connectRequested || !visible || (bound && !choosingAnotherWatch) || watchScanDialog != null) return;
         if (checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT)
                 != PackageManager.PERMISSION_GRANTED) {
             if (!askedBluetooth) {
@@ -2198,10 +2214,17 @@ public final class MainActivity extends Activity {
             status.setText(tr("Turn on Bluetooth in Android."));
             return;
         }
-        for (BluetoothDevice device : adapter.getBondedDevices()) {
-            if (isGoWatchName(device.getName())) {
-                connectToWatch(device);
+        if (!choosingAnotherWatch) {
+            String savedAddress = getPreferences(MODE_PRIVATE).getString("selectedWatchAddress", "");
+            if (BluetoothAdapter.checkBluetoothAddress(savedAddress)) {
+                connectToWatch(adapter.getRemoteDevice(savedAddress));
                 return;
+            }
+            for (BluetoothDevice device : adapter.getBondedDevices()) {
+                if (isGoWatchName(device.getName())) {
+                    connectToWatch(device);
+                    return;
+                }
             }
         }
         if (checkSelfPermission(Manifest.permission.BLUETOOTH_SCAN) != PackageManager.PERMISSION_GRANTED) {
@@ -2216,7 +2239,7 @@ public final class MainActivity extends Activity {
             status.setText(tr("Turn on Bluetooth in Android."));
             return;
         }
-        status.setText(tr("Searching for your GO WATCH…"));
+        if (!bound) status.setText(tr("Searching for your GO WATCH…"));
         foundWatches.clear();
         watchScanLabels = new android.widget.ArrayAdapter<>(this, android.R.layout.simple_list_item_1);
         watchScanDialog = new android.app.AlertDialog.Builder(this)
@@ -2224,6 +2247,10 @@ public final class MainActivity extends Activity {
                 .setAdapter(watchScanLabels, (dialog, index) -> {
                     BluetoothDevice device = foundWatches.get(index);
                     stopWatchScan();
+                    if (gatt != null && gatt.getDevice().equals(device) && pairedThisConnection) return;
+                    if (bound) detachWatchService();
+                    pairSelectedWatch = choosingAnotherWatch || device.getBondState() != BluetoothDevice.BOND_BONDED;
+                    automaticPairingAttempted = false;
                     connectToWatch(device);
                 })
                 .setNegativeButton(tr("Cancel"), null)
@@ -2231,7 +2258,8 @@ public final class MainActivity extends Activity {
                     boolean wasScanning = watchScanner != null;
                     stopWatchScan();
                     watchScanDialog = null;
-                    if (wasScanning) status.setText(tr("Wake the watch and tap Connect to try again."));
+                    choosingAnotherWatch = false;
+                    if (wasScanning && !bound) status.setText(tr("Wake the watch and tap Connect to try again."));
                 }).show();
         try {
             watchScanner.startScan(null, new android.bluetooth.le.ScanSettings.Builder()
@@ -2244,6 +2272,7 @@ public final class MainActivity extends Activity {
 
     private static final int WATCH_SCAN_PERMISSION = 106;
     private boolean askedWatchScan;
+    private boolean choosingAnotherWatch;
     private final java.util.ArrayList<BluetoothDevice> foundWatches = new java.util.ArrayList<>();
     private android.widget.ArrayAdapter<String> watchScanLabels;
     private android.app.AlertDialog watchScanDialog;
@@ -2252,7 +2281,7 @@ public final class MainActivity extends Activity {
         stopWatchScan();
         if (foundWatches.isEmpty()) {
             if (watchScanDialog != null) watchScanDialog.dismiss();
-            status.setText(tr("Wake the watch and tap Connect to try again."));
+            if (!bound) status.setText(tr("Wake the watch and tap Connect to try again."));
         }
     };
     private final android.bluetooth.le.ScanCallback watchScan = new android.bluetooth.le.ScanCallback() {
@@ -2892,6 +2921,9 @@ public final class MainActivity extends Activity {
                 pairingPending = false;
                 resumePending = false;
                 pairedThisConnection = true;
+                pairSelectedWatch = false;
+                getPreferences(MODE_PRIVATE).edit().putString("selectedWatchAddress",
+                        connection.getDevice().getAddress()).apply();
                 screenTimeout.setEnabled(true);
                 queueAccessoryReply(SETTINGS_MODULE, WatchLanguage.LIST, new byte[0]);
                 if (finderResultPending) stopPhoneFinder();

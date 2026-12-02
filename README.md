@@ -11,6 +11,8 @@ An independent Android companion for the Alcatel ONETOUCH GO WATCH (SM-03). Pair
 
 Android 12 or later and Bluetooth Low Energy are required. Development testing used an SM-03 and a Samsung Galaxy A35 5G. Other watch models and phones may behave differently. The public release uses application ID `org.gowatch.recovery`. Preview installs use a separate ID and keep separate app data.
 
+To pair a watch that was used with another phone, disconnect it from that phone first. In the companion, open **Watch → Add another watch**, select the watch, and approve the request on its screen. The companion reconnects to the most recently approved watch.
+
 ## Features
 
 | Area | Features |

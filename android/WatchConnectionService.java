@@ -299,7 +299,14 @@ public final class WatchConnectionService extends Service {
             return START_NOT_STICKY;
         }
         if (intent != null && intent.hasExtra(ADDRESS)) {
-            address = intent.getStringExtra(ADDRESS);
+            String selected = intent.getStringExtra(ADDRESS);
+            if (!java.util.Objects.equals(address, selected)) {
+                main.removeCallbacks(retry);
+                main.removeCallbacks(timeout);
+                closeLink();
+                attempts = 0;
+            }
+            address = selected;
             getSharedPreferences(CHANNEL, MODE_PRIVATE).edit().putString(ADDRESS, address).apply();
         } else if (address == null) {
             address = getSharedPreferences(CHANNEL, MODE_PRIVATE).getString(ADDRESS, null);

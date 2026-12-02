@@ -1,4 +1,8 @@
 {
+  "Add another watch": "Lägg till en annan klocka",
+  "Searching for your GO WATCH…": "Söker efter GO WATCH…",
+  "Wake the watch and tap Connect to try again.": "Väck klockan och tryck på Anslut för att försöka igen.",
+  "Allow Nearby devices to find your watch.": "Tillåt åtkomst till enheter i närheten för att hitta klockan.",
   "Custom background": "Anpassad bakgrund",
   "Could not load background image.": "Bakgrundsbilden kunde inte läsas in.",
   " bpm   ·   High ": " slag per minut · Hög ",
