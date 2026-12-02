@@ -17,7 +17,7 @@ To pair a watch that was used with another phone, disconnect it from that phone 
 
 | Area | Features |
 | --- | --- |
-| Watch setup | Automatic reconnect, clock sync, battery bars, screen timeout, language selection, and alarms |
+| Watch setup | Automatic reconnect, clock sync, battery bars, screen timeout, language selection, alarms, and a confirmed factory reset |
 | Activity | Steps, calories, distance, active time, sleep, and saved heart-rate readings. Goal editing for supported activity metrics |
 | Timeline | Activity and heart-rate history for today and the previous 30 calendar days |
 | Notifications | Select apps to forward, including ChatGPT. SMS, call alerts, caller ID when available, and missed calls. The incoming-call icon is drawn by the watch firmware |

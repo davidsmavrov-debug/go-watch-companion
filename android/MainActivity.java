@@ -431,6 +431,11 @@ public final class MainActivity extends Activity {
             services.setVisibility(show ? TextView.VISIBLE : TextView.GONE);
             showServices.setText(tr(show ? "Hide Bluetooth services" : "Show Bluetooth services"));
         });
+        Button resetWatch = new Button(this);
+        resetWatch.setAllCaps(false);
+        resetWatch.setText("Factory reset watch");
+        resetWatch.setOnClickListener(v -> confirmFactoryReset());
+        layout.addView(resetWatch);
         section(help, "Help");
         helpCard(help, "Pairing and connection",
                 "Pair the watch in Android Bluetooth settings, then open the companion app. "
@@ -1308,6 +1313,34 @@ public final class MainActivity extends Activity {
         });
         main.removeCallbacks(sendCamera);
         main.postDelayed(sendCamera, 180);
+    }
+
+    private static final int FACTORY_RESET_COMMAND = 11;
+
+    private void confirmFactoryReset() {
+        BluetoothGatt connectedWatch = gatt;
+        if (connectedWatch == null || !pairedThisConnection) {
+            android.widget.Toast.makeText(this, tr("Connect your watch first."), 0).show();
+            return;
+        }
+
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Factory reset watch?")
+                .setMessage("This erases the connected watch’s settings, activity stored on the watch, and custom dial. Pair the watch again after it restarts.")
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton("Erase watch", (dialog, which) -> {
+                    if (gatt != connectedWatch || !pairedThisConnection) {
+                        android.widget.Toast.makeText(this, tr("Connect your watch first."), 0).show();
+                        return;
+                    }
+                    queueAccessoryReply(SETTINGS_MODULE, FACTORY_RESET_COMMAND, new byte[0], acknowledged -> {
+                        android.util.Log.i("GoWatchReset", "Factory reset transport acknowledged: " + acknowledged);
+                        if (!acknowledged) {
+                            android.widget.Toast.makeText(this, "Check the watch to see whether it restarted.", 1).show();
+                        }
+                    });
+                })
+                .show();
     }
 
     private void chooseScreenTimeout() {
