@@ -7,7 +7,7 @@ An independent Android companion for the Alcatel ONETOUCH GO WATCH (SM-03). Pair
 1. Download `GO-Watch-Companion-1.0.0.apk` and `SHA256SUMS.txt` from [the v1.0.0 release](https://github.com/davidsmavrov-debug/go-watch-companion/releases/tag/v1.0.0).
 2. Verify the APK against the SHA-256 in the release. On Windows, run `Get-FileHash .\GO-Watch-Companion-1.0.0.apk -Algorithm SHA256`. On Linux, run `sha256sum -c SHA256SUMS.txt`.
 3. Open the APK on your phone. If Android prompts for permission to install from the app that opened it, grant that permission for the installation.
-4. Pair the watch through Android Bluetooth settings. Open the companion, allow Nearby devices access, and approve pairing on the watch if prompted. The **Pair on watch** button in **Watch** can retry the request. Disconnect any other app currently controlling the same watch.
+4. Wake the watch, open the companion, and allow Nearby devices access. The companion can scan for a watch that has never been paired. On the watch, swipe the green check left when the pairing request appears. If it times out, wake the watch and tap **Connect** in **Watch**. Disconnect any other app currently controlling the same watch.
 
 Android 12 or later and Bluetooth Low Energy are required. Development testing used an SM-03 and a Samsung Galaxy A35 5G. Other watch models and phones may behave differently. The public release uses application ID `org.gowatch.recovery`. Preview installs use a separate ID and keep separate app data.
 

@@ -327,6 +327,7 @@ public final class MainActivity extends Activity {
             } else {
                 connectRequested = true;
                 askedBluetooth = false;
+                askedWatchScan = false;
                 connectWatch();
             }
         });
@@ -2183,7 +2184,7 @@ public final class MainActivity extends Activity {
     }
 
     private void connectWatch() {
-        if (!connectRequested || !visible || bound) return;
+        if (!connectRequested || !visible || bound || watchScanner != null) return;
         if (checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT)
                 != PackageManager.PERMISSION_GRANTED) {
             if (!askedBluetooth) {
@@ -2198,25 +2199,118 @@ public final class MainActivity extends Activity {
             return;
         }
         for (BluetoothDevice device : adapter.getBondedDevices()) {
-            if ("Alcatel Go Watch".equalsIgnoreCase(device.getName())) {
-                status.setText(tr("Connecting…"));
-                connect.setText(tr("Disconnect"));
-                Intent service = new Intent(this, WatchConnectionService.class)
-                        .putExtra(WatchConnectionService.ADDRESS, device.getAddress());
-                try {
-                    startForegroundService(service);
-                    bound = bindService(service, serviceConnection, BIND_AUTO_CREATE);
-                    if (!bound) {
-                        stopService(service);
-                        disconnect("Could not open the watch connection.");
-                    }
-                } catch (IllegalStateException | SecurityException unavailable) {
-                    disconnect("Could not open the watch connection.");
-                }
+            if (isGoWatchName(device.getName())) {
+                connectToWatch(device);
                 return;
             }
         }
-        status.setText(tr("No compatible paired watch found."));
+        if (checkSelfPermission(Manifest.permission.BLUETOOTH_SCAN) != PackageManager.PERMISSION_GRANTED) {
+            if (!askedWatchScan) {
+                askedWatchScan = true;
+                requestPermissions(new String[]{Manifest.permission.BLUETOOTH_SCAN}, WATCH_SCAN_PERMISSION);
+            }
+            return;
+        }
+        watchScanner = adapter.getBluetoothLeScanner();
+        if (watchScanner == null) {
+            status.setText(tr("Turn on Bluetooth in Android."));
+            return;
+        }
+        status.setText(tr("Searching for your GO WATCH…"));
+        foundWatches.clear();
+        watchScanLabels = new android.widget.ArrayAdapter<>(this, android.R.layout.simple_list_item_1);
+        watchScanDialog = new android.app.AlertDialog.Builder(this)
+                .setTitle(tr("Searching for your GO WATCH…"))
+                .setAdapter(watchScanLabels, (dialog, index) -> {
+                    BluetoothDevice device = foundWatches.get(index);
+                    stopWatchScan();
+                    connectToWatch(device);
+                })
+                .setNegativeButton(tr("Cancel"), null)
+                .setOnDismissListener(dialog -> {
+                    boolean wasScanning = watchScanner != null;
+                    stopWatchScan();
+                    watchScanDialog = null;
+                    if (wasScanning) status.setText(tr("Wake the watch and tap Connect to try again."));
+                }).show();
+        try {
+            watchScanner.startScan(null, new android.bluetooth.le.ScanSettings.Builder()
+                    .setScanMode(android.bluetooth.le.ScanSettings.SCAN_MODE_LOW_LATENCY).build(), watchScan);
+            main.postDelayed(watchScanTimeout, 20000);
+        } catch (IllegalStateException | SecurityException unavailable) {
+            watchScanTimeout.run();
+        }
+    }
+
+    private static final int WATCH_SCAN_PERMISSION = 106;
+    private boolean askedWatchScan;
+    private final java.util.ArrayList<BluetoothDevice> foundWatches = new java.util.ArrayList<>();
+    private android.widget.ArrayAdapter<String> watchScanLabels;
+    private android.app.AlertDialog watchScanDialog;
+    private android.bluetooth.le.BluetoothLeScanner watchScanner;
+    private final Runnable watchScanTimeout = () -> {
+        stopWatchScan();
+        if (foundWatches.isEmpty()) {
+            if (watchScanDialog != null) watchScanDialog.dismiss();
+            status.setText(tr("Wake the watch and tap Connect to try again."));
+        }
+    };
+    private final android.bluetooth.le.ScanCallback watchScan = new android.bluetooth.le.ScanCallback() {
+        @Override public void onScanResult(int type, android.bluetooth.le.ScanResult result) {
+            main.post(() -> {
+                if (watchScanner == null || !visible || !connectRequested || !result.isConnectable()) return;
+                android.bluetooth.le.ScanRecord record = result.getScanRecord();
+                if (!isGoWatchName(record == null ? null : record.getDeviceName())
+                        && !isGoWatchName(result.getDevice().getName())) return;
+                BluetoothDevice device = result.getDevice();
+                if (foundWatches.contains(device)) return;
+                foundWatches.add(device);
+                String address = device.getAddress();
+                watchScanLabels.add("Alcatel GO WATCH · " + address.substring(address.length() - 5));
+            });
+        }
+
+        @Override public void onScanFailed(int errorCode) {
+            main.post(() -> {
+                if (watchScanner != null) watchScanTimeout.run();
+            });
+        }
+    };
+
+    private static boolean isGoWatchName(String name) {
+        if (name == null) return false;
+        String normalized = name.toLowerCase(java.util.Locale.ROOT).replaceAll("[^a-z0-9]", "");
+        return normalized.equals("alcatelgowatch") || normalized.equals("alcatelonetouchgowatch")
+                || normalized.equals("gowatch");
+    }
+
+    private void stopWatchScan() {
+        main.removeCallbacks(watchScanTimeout);
+        if (watchScanner != null) {
+            try {
+                watchScanner.stopScan(watchScan);
+            } catch (IllegalStateException | SecurityException unavailable) {
+                // Bluetooth was turned off or permission was revoked during this scan.
+            }
+            watchScanner = null;
+        }
+    }
+
+    private void connectToWatch(BluetoothDevice device) {
+        status.setText(tr("Connecting…"));
+        connect.setText(tr("Disconnect"));
+        Intent service = new Intent(this, WatchConnectionService.class)
+                .putExtra(WatchConnectionService.ADDRESS, device.getAddress());
+        try {
+            startForegroundService(service);
+            bound = bindService(service, serviceConnection, BIND_AUTO_CREATE);
+            if (!bound) {
+                stopService(service);
+                disconnect("Could not open the watch connection.");
+            }
+        } catch (IllegalStateException | SecurityException unavailable) {
+            disconnect("Could not open the watch connection.");
+        }
     }
 
     private static final int WATCH_SETUP_PERMISSIONS = 105;
@@ -2249,6 +2343,11 @@ public final class MainActivity extends Activity {
 
     @Override public void onRequestPermissionsResult(int code, String[] names, int[] results) {
         super.onRequestPermissionsResult(code, names, results);
+        if (code == WATCH_SCAN_PERMISSION) {
+            if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) connectWatch();
+            else status.setText(tr("Allow Nearby devices to find your watch."));
+            return;
+        }
         if (code == WATCH_SETUP_PERMISSIONS) {
             connectWatch();
             startAutomaticWeather();
@@ -3455,6 +3554,8 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onPause() {
+        if (watchScanDialog != null) watchScanDialog.dismiss();
+        stopWatchScan();
         watchCamera.close();
         cancelWeatherLocation();
         visible = false;

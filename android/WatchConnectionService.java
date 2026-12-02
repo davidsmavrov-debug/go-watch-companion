@@ -339,10 +339,6 @@ public final class WatchConnectionService extends Service {
         }
         try {
             BluetoothDevice device = adapter.getRemoteDevice(address);
-            if (device.getBondState() != BluetoothDevice.BOND_BONDED) {
-                stopSelf();
-                return;
-            }
             link = device.connectGatt(this, false, callback, BluetoothDevice.TRANSPORT_LE);
         } catch (IllegalArgumentException | SecurityException unavailable) {
             stopSelf();
