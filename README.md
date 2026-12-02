@@ -13,6 +13,12 @@ Android 12 or later and Bluetooth Low Energy are required. Development testing u
 
 To pair a watch that was used with another phone, disconnect it from that phone first. In the companion, open **Watch → Add another watch**, select the watch, and approve the request on its screen. The companion reconnects to the most recently approved watch.
 
+### If Android stops the installation
+
+- **Install unknown apps.** In Android Settings, search for **Install unknown apps**, select the app opening the APK (such as your browser, file manager, or Obtainium), and enable **Allow from this source**. You can turn it off again after installing.
+- **Google Play Protect.** If prompted to scan the APK, allow the scan. If Play Protect explicitly blocks it, keep protection enabled and [open a GitHub issue](https://github.com/davidsmavrov-debug/go-watch-companion/issues) with the exact message, phone model, Android version, and whether the APK matched the release checksum. [Google Play Protect help](https://support.google.com/googleplay/answer/2812853/)
+- **Samsung Galaxy Auto Blocker.** If the prompt names **Auto Blocker**, it can block APKs from GitHub or Obtainium even when the installer has permission. On compatible Galaxy phones, open **Settings → Security and privacy → Auto Blocker**. After verifying the release checksum, you can temporarily turn Auto Blocker off to install the APK, then turn it back on. If the prompt names **Google Play Protect**, follow the Play Protect steps above. [Samsung installation help](https://www.samsung.com/us/support/troubleshoot/TSG10001914/)
+
 ## Features
 
 | Area | Features |
