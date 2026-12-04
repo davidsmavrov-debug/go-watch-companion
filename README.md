@@ -33,6 +33,8 @@ To pair a watch that was used with another phone, disconnect it from that phone 
 
 The phone remembers the custom background last sent for each dial. The watch reports its active dial and style, while the actual custom bitmap stays on the watch. Send any previously loaded custom background once through this companion to register its preview. Mood uses its firmware-controlled backgrounds. Original wallpaper choices can be read locally when a compatible legacy Move installation is present.
 
+If a factory reset leaves notification text visible with blank icons, open **Watch → Notifications → Restore notification icons**. Keep the watch connected until the restore finishes.
+
 ## Permissions and data
 
 - **Nearby devices** connects the phone and watch. The connected-device service supports Bluetooth operations while Android allows it to run.

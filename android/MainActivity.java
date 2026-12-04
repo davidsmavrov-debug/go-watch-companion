@@ -2094,6 +2094,90 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private static final int[][] NOTIFICATION_ICON_PACK = {
+        {1, 0xff534d},
+        {4, 0x3e5d9e},
+        {6, 0x92a8b4},
+        {7, 0x8fbf1b},
+        {9, 0x1f9f12},
+        {15, 0x1f5b81},
+        {16, 0x0084ff},
+        {17, 0x0077ac},
+        {19, 0xe93e00},
+        {21, 0x2da5e1},
+        {44, 0xaf291e},
+    };
+    private static final int ICON_START = 132, ICON_DATA = 133, ICON_END = 134;
+    private Button restoreNotificationIcons;
+    private int notificationIconIndex = -1;
+    private final Runnable notificationIconTimeout = () -> finishNotificationIcons(false);
+
+    private void startNotificationIcons() {
+        if (gatt == null || !pairedThisConnection) {
+            android.widget.Toast.makeText(this, tr("Connect your watch first."), 0).show();
+            return;
+        }
+        if (notificationIconIndex >= 0) return;
+        notificationIconIndex = 0;
+        restoreNotificationIcons.setEnabled(false);
+        uploadNotificationIcon();
+    }
+
+    private void uploadNotificationIcon() {
+        if (notificationIconIndex < 0) return;
+        if (notificationIconIndex == NOTIFICATION_ICON_PACK.length) {
+            finishNotificationIcons(true);
+            return;
+        }
+        int[] entry = NOTIFICATION_ICON_PACK[notificationIconIndex];
+        byte[] art;
+        int resource = getResources().getIdentifier("notification_icon_" + entry[0], "raw", getPackageName());
+        try (java.io.InputStream input = getResources().openRawResource(resource)) {
+            java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
+            byte[] buffer = new byte[512];
+            for (int count; (count = input.read(buffer)) != -1;) bytes.write(buffer, 0, count);
+            art = bytes.toByteArray();
+        } catch (java.io.IOException | android.content.res.Resources.NotFoundException failure) {
+            finishNotificationIcons(false);
+            return;
+        }
+        int rgb = entry[1];
+        byte[] header = {(byte) entry[0], (byte) (rgb >> 16), (byte) (rgb >> 8), (byte) rgb,
+                0, (byte) art.length, (byte) (art.length >> 8)};
+        main.postDelayed(notificationIconTimeout, 20000);
+        queueAccessoryReply(WatchNotifications.MODULE, ICON_START, header,
+                accepted -> sendNotificationIconChunk(art, 0, accepted));
+    }
+
+    private void sendNotificationIconChunk(byte[] art, int offset, boolean accepted) {
+        if (notificationIconIndex < 0) return;
+        if (!accepted) {
+            finishNotificationIcons(false);
+            return;
+        }
+        if (offset == art.length) {
+            queueAccessoryReply(WatchNotifications.MODULE, ICON_END, new byte[0], ok -> {
+                if (!ok) finishNotificationIcons(false);
+            });
+            return;
+        }
+        int count = Math.min(128, art.length - offset);
+        byte[] chunk = new byte[count + 2];
+        chunk[0] = (byte) count;
+        System.arraycopy(art, offset, chunk, 2, count);
+        queueAccessoryReply(WatchNotifications.MODULE, ICON_DATA, chunk,
+                ok -> sendNotificationIconChunk(art, offset + count, ok));
+    }
+
+    private void finishNotificationIcons(boolean success) {
+        if (notificationIconIndex < 0) return;
+        notificationIconIndex = -1;
+        main.removeCallbacks(notificationIconTimeout);
+        restoreNotificationIcons.setEnabled(true);
+        android.widget.Toast.makeText(this, tr(success
+                ? "Notification icons restored." : "Icon restore interrupted. Try again."), 1).show();
+    }
+
     private void addNotificationControls(LinearLayout parent) {
         LinearLayout panel = card(parent, Color.WHITE);
         section(panel, "Notifications");
@@ -2108,6 +2192,11 @@ public final class MainActivity extends Activity {
         select.setAllCaps(false);
         select.setOnClickListener(v -> chooseNotificationApps());
         panel.addView(select);
+        restoreNotificationIcons = new Button(this);
+        restoreNotificationIcons.setText(tr("Restore notification icons"));
+        restoreNotificationIcons.setAllCaps(false);
+        restoreNotificationIcons.setOnClickListener(v -> startNotificationIcons());
+        panel.addView(restoreNotificationIcons);
     }
 
     private void chooseNotificationApps() {
@@ -2493,6 +2582,7 @@ public final class MainActivity extends Activity {
         main.removeCallbacks(sendCamera);
         main.removeCallbacks(cameraTimeout);
         altimeterReferencePending = false;
+        finishNotificationIcons(false);
         cameraReplies.clear();
         cameraSending = false;
         openCameraOnResume = false;
@@ -2865,6 +2955,17 @@ public final class MainActivity extends Activity {
         if (module == SETTINGS_MODULE && (packet[21] & 255) == SET_ALTIMETER_PRESSURE && length == 24) {
             if (pairedThisConnection) answerAltimeterRequest();
             return;
+        }
+        if (module == WatchNotifications.MODULE && notificationIconIndex >= 0) {
+            int reply = packet[21] & 255;
+            if (reply == 1 || reply == 2) {
+                main.removeCallbacks(notificationIconTimeout);
+                if (reply == 1) {
+                    notificationIconIndex++;
+                    main.postDelayed(this::uploadNotificationIcon, 300);
+                } else finishNotificationIcons(false);
+                return;
+            }
         }
         if (module == SETTINGS_MODULE && (packet[21] & 255) == SCREEN_TIMEOUT_COMMAND) {
             int reply = packet.length == 25 ? packet[24] & 255 : -1;
