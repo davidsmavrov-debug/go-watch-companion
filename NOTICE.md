@@ -7,3 +7,4 @@ GO Watch Companion was created by David Mavrov with OpenAI Codex.
 - Legacy Move wallpaper and overlay resources, when available through a locally installed compatible app, are read on the device.
 - Weather forecasts are provided by Open-Meteo.
 - The bundled notification icon artwork comes from ONETOUCH Move 1.3.23. The respective artwork and trademark owners retain their rights.
+- The 30 bundled original dial backgrounds come from ONETOUCH Move 1.3.23. Their respective owners retain their rights.
