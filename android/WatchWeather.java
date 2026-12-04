@@ -26,9 +26,19 @@ final class WatchWeather {
         return fetch("https://api.open-meteo.com/v1/forecast?latitude=" + city.getDouble("latitude")
                 + "&longitude=" + city.getDouble("longitude")
                 + "&timezone=auto&timeformat=unixtime&forecast_days=5"
-                + "&current=temperature_2m,weather_code,is_day"
+                + "&current=temperature_2m,weather_code,is_day,pressure_msl"
                 + "&hourly=temperature_2m,weather_code,is_day"
                 + "&daily=weather_code,temperature_2m_min,temperature_2m_max,sunrise,sunset");
+    }
+
+    static byte[] altimeterReference(JSONObject forecast) {
+        JSONObject current = forecast.optJSONObject("current");
+        JSONObject units = forecast.optJSONObject("current_units");
+        if (current == null || units == null || !"hPa".equals(units.optString("pressure_msl"))) return null;
+        double pressure = current.optDouble("pressure_msl");
+        if (!Double.isFinite(pressure) || pressure < 800 || pressure > 1100) return null;
+        // The watch expects sea-level pressure in pascals as a little-endian integer.
+        return buffer(4).putInt((int) Math.round(pressure * 100)).array();
     }
 
     private static JSONObject fetch(String endpoint) throws Exception {

@@ -1838,6 +1838,7 @@ public final class MainActivity extends Activity {
     private final java.util.concurrent.ExecutorService weatherWorker = java.util.concurrent.Executors.newSingleThreadExecutor();
     private final Runnable sendWeather = this::sendNextWeather;
     private final Runnable weatherTimeout = () -> finishWeatherSend(false);
+    private static final int SET_ALTIMETER_PRESSURE = 9;
     private static final long WEATHER_REFRESH_MS = 30 * 60 * 1000L;
     private final Runnable automaticWeather = new Runnable() {
         @Override public void run() {
@@ -1848,7 +1849,7 @@ public final class MainActivity extends Activity {
     };
     private org.json.JSONObject weatherCity, weatherForecast;
     private long weatherFetchedAt;
-    private boolean weatherFetching;
+    private boolean weatherFetching, altimeterReferencePending;
     private TextView weatherStatus;
     private static final int WEATHER_LOCATION_PERMISSION = 101;
     private boolean locatingWeatherCity;
@@ -2028,9 +2029,32 @@ public final class MainActivity extends Activity {
                 if (result == null) {
                     weatherRequests.clear();
                     weatherStatus.setText(tr("Weather unavailable. Try refreshing again."));
-                } else sendNextWeather();
+                } else {
+                    sendNextWeather();
+                    sendAltimeterReference(result);
+                }
             });
         });
+    }
+
+    private void answerAltimeterRequest() {
+        if (weatherForecast != null
+                && android.os.SystemClock.elapsedRealtime() - weatherFetchedAt < WEATHER_REFRESH_MS
+                && sendAltimeterReference(weatherForecast)) return;
+        if (!weatherFetching) refreshWeather();
+    }
+
+    private boolean sendAltimeterReference(org.json.JSONObject forecast) {
+        byte[] pressure = WatchWeather.altimeterReference(forecast);
+        if (pressure == null) return false;
+        if (gatt != null && pairedThisConnection && !altimeterReferencePending) {
+            altimeterReferencePending = true;
+            queueAccessoryReply(SETTINGS_MODULE, SET_ALTIMETER_PRESSURE, pressure, accepted -> {
+                altimeterReferencePending = false;
+                android.util.Log.i("GoWatchAltimeter", "Pressure reference acknowledged: " + accepted);
+            });
+        }
+        return true;
     }
 
     private void sendNextWeather() {
@@ -2468,6 +2492,7 @@ public final class MainActivity extends Activity {
         setFindingWatch(false);
         main.removeCallbacks(sendCamera);
         main.removeCallbacks(cameraTimeout);
+        altimeterReferencePending = false;
         cameraReplies.clear();
         cameraSending = false;
         openCameraOnResume = false;
@@ -2837,6 +2862,10 @@ public final class MainActivity extends Activity {
         }
         acknowledgeWatchPacket(connection, packet);
         android.util.Log.i("GoWatchBattery", "Reply " + module + "/" + (packet[21] & 255));
+        if (module == SETTINGS_MODULE && (packet[21] & 255) == SET_ALTIMETER_PRESSURE && length == 24) {
+            if (pairedThisConnection) answerAltimeterRequest();
+            return;
+        }
         if (module == SETTINGS_MODULE && (packet[21] & 255) == SCREEN_TIMEOUT_COMMAND) {
             int reply = packet.length == 25 ? packet[24] & 255 : -1;
             android.util.Log.i("GoWatchDisplay", "Timeout reply value: " + reply);
