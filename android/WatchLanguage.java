@@ -34,6 +34,11 @@ final class WatchLanguage {
         return null;
     }
 
+    static Locale defaultLocale(Locale phone) {
+        String language = phone.getLanguage();
+        return language.equals("ca") || language.equals("eu") ? Locale.forLanguageTag("es-ES") : phone;
+    }
+
     static String match(Locale phone, Map<String, Locale> available) {
         String best = null;
         int bestScore = 0;

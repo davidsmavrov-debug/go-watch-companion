@@ -466,14 +466,19 @@ final class WatchFaceArtwork {
         return bitmap;
     }
 
+    static void clipDial(Canvas canvas, int size) {
+        float half = size / 2f;
+        android.graphics.Path clip = new android.graphics.Path();
+        clip.addCircle(half, half, size * (119f / 240), android.graphics.Path.Direction.CW);
+        canvas.clipPath(clip);
+        canvas.clipRect(0, 0, size, size * (219f / 240));
+    }
+
     static Bitmap preview(Resources source, int id, Bitmap background, int color, int style, int artworkId) {
         Bitmap bitmap = Bitmap.createBitmap(240, 240, Bitmap.Config.ARGB_8888);
         Canvas canvas = new Canvas(bitmap);
         Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
-        android.graphics.Path clip = new android.graphics.Path();
-        clip.addCircle(120, 120, 119, android.graphics.Path.Direction.CW);
-        canvas.clipPath(clip);
-        canvas.clipRect(0, 0, 240, 219);
+        clipDial(canvas, 240);
         canvas.drawColor(color);
         if (mood(id)) {
             android.graphics.drawable.Drawable sample = catalogPreview(source, id);

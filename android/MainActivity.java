@@ -2,6 +2,8 @@ package org.gowatch.recovery;
 
 import android.Manifest;
 import android.app.Activity;
+import android.graphics.Bitmap;
+import android.widget.ImageView;
 import android.bluetooth.*;
 import android.content.ComponentName;
 import android.content.Intent;
@@ -203,7 +205,7 @@ public final class MainActivity extends Activity {
         super.onCreate(state);
         java.util.Locale selected = WatchLanguage.locale(
                 getPreferences(MODE_PRIVATE).getString("manualWatchLanguage", ""));
-        if (selected == null) selected = android.content.res.Resources.getSystem().getConfiguration().getLocales().get(0);
+        if (selected == null) selected = WatchLanguage.defaultLocale(android.content.res.Resources.getSystem().getConfiguration().getLocales().get(0));
         displayLocale = selected;
         appLanguage = new AppLanguage(this, selected);
         LinearLayout shell = column();
@@ -250,6 +252,7 @@ public final class MainActivity extends Activity {
         body.addView(faces);
         body.addView(help);
         bindNavigation(navigation, scroll, new LinearLayout[]{activity, timeline, layout, faces, help});
+        addEmotionPulse(activity);
         section(faces, "Dials");
         watchFaceStatus = label(faces, "Connect your watch first.", 14);
         watchFaceChoices = column();
@@ -1791,7 +1794,7 @@ public final class MainActivity extends Activity {
 
     private void readWatchLanguages(byte[] packet, int offset, int size) {
         watchLanguages = WatchLanguage.available(packet, offset, size);
-        java.util.Locale phone = android.content.res.Resources.getSystem().getConfiguration().getLocales().get(0);
+        java.util.Locale phone = WatchLanguage.defaultLocale(android.content.res.Resources.getSystem().getConfiguration().getLocales().get(0));
         String match = WatchLanguage.match(phone, watchLanguages);
         chooseWatchLanguage.setVisibility(watchLanguages.isEmpty() ? View.GONE : View.VISIBLE);
         String manual = getPreferences(MODE_PRIVATE).getString("manualWatchLanguage", "");
@@ -1813,8 +1816,8 @@ public final class MainActivity extends Activity {
 
     private void sendNextCameraReply() {
         if (gatt == null || !pairedThisConnection || cameraSending || cameraReplies.isEmpty()) return;
-        if (batteryRequestPending || clockPending || stepsPending || historyPending
-                || weatherSending || sendingGoals != null) {
+        if (batteryRequestPending || clockPending || weatherSending || sendingGoals != null
+                || batteryWriteRemainder != null || (queuedEmotionReplies == 0 && (stepsPending || historyPending))) {
             main.postDelayed(sendCamera, 200);
             return;
         }
@@ -2177,6 +2180,99 @@ public final class MainActivity extends Activity {
         restoreNotificationIcons.setEnabled(true);
         android.widget.Toast.makeText(this, tr(success
                 ? "Notification icons restored." : "Icon restore interrupted. Try again."), 1).show();
+    }
+
+    private static final int EMOTION_MODULE = 104;
+    private static final int EMOTION_TO_PHONE = 1, EMOTION_PHONE_RECEIPT = 2;
+    private static final int EMOTION_TO_SHARE = 16, EMOTION_SHARE_RECEIPT = 17;
+    private static final int EMOTION_CONFIGURATION = 80, EMOTION_CONFIGURATION_REPLY = 81;
+    private ImageView emotionPulseImage;
+    private TextView emotionPulseStatus;
+    private Button shareEmotionPulse;
+    private Bitmap emotionPulseArtwork;
+    private int queuedEmotionReplies;
+
+    private void addEmotionPulse(LinearLayout activity) {
+        LinearLayout panel = card(activity, Color.WHITE);
+        section(panel, "Emotion Pulse");
+        emotionPulseImage = new ImageView(this);
+        emotionPulseImage.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        emotionPulseImage.setContentDescription(tr("Emotion Pulse"));
+        panel.addView(emotionPulseImage, new LinearLayout.LayoutParams(-1, dp(230)));
+        emotionPulseStatus = label(panel, "", 14);
+        shareEmotionPulse = new Button(this);
+        shareEmotionPulse.setAllCaps(false);
+        shareEmotionPulse.setText(tr("Share"));
+        shareEmotionPulse.setOnClickListener(v -> shareEmotionPulse());
+        panel.addView(shareEmotionPulse);
+        showEmotionPulse();
+    }
+
+    private void showEmotionPulse() {
+        android.content.SharedPreferences prefs = getPreferences(MODE_PRIVATE);
+        long time = prefs.getLong("emotionPulseTime", 0);
+        byte[] result = android.util.Base64.decode(prefs.getString("emotionPulseResult", ""),
+                android.util.Base64.NO_WRAP);
+        Bitmap artwork = WatchEmotionArtwork.render(this, result);
+        emotionPulseArtwork = artwork;
+        emotionPulseImage.setImageBitmap(artwork);
+        shareEmotionPulse.setVisibility(artwork == null ? View.GONE : View.VISIBLE);
+        emotionPulseImage.setVisibility(artwork == null ? View.GONE : View.VISIBLE);
+        emotionPulseStatus.setText(artwork == null ? tr("Start Emotion Pulse on the watch.")
+                : java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT,
+                        java.text.DateFormat.SHORT).format(new java.util.Date(time)));
+    }
+
+    private void shareEmotionPulse() {
+        if (emotionPulseArtwork == null) return;
+        android.util.AtomicFile image = new android.util.AtomicFile(
+                new java.io.File(getCacheDir(), EmotionShareProvider.NAME));
+        java.io.FileOutputStream output = null;
+        try {
+            output = image.startWrite();
+            if (!emotionPulseArtwork.compress(Bitmap.CompressFormat.PNG, 100, output)) {
+                throw new java.io.IOException("Could not encode Emotion Pulse");
+            }
+            image.finishWrite(output);
+        } catch (java.io.IOException failure) {
+            image.failWrite(output);
+            android.widget.Toast.makeText(this, tr("Could not share image."), 0).show();
+            return;
+        }
+        android.net.Uri uri = android.net.Uri.parse(
+                "content://" + getPackageName() + ".emotion/" + EmotionShareProvider.NAME);
+        Intent share = new Intent(Intent.ACTION_SEND).setType("image/png")
+                .putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        share.setClipData(android.content.ClipData.newRawUri("Emotion Pulse", uri));
+        startActivity(Intent.createChooser(share, tr("Share")));
+    }
+
+    private void receiveEmotionPulse(int command, byte[] packet) {
+        if (command == EMOTION_CONFIGURATION) {
+            queueEmotionReply(EMOTION_CONFIGURATION_REPLY, (byte) 16);
+        } else if ((command == EMOTION_TO_PHONE || command == EMOTION_TO_SHARE) && packet.length >= 29) {
+            byte[] result = java.util.Arrays.copyOfRange(packet, 24, 29);
+            boolean valid = WatchEmotionArtwork.valid(result);
+            queueEmotionReply(command == EMOTION_TO_SHARE ? EMOTION_SHARE_RECEIPT : EMOTION_PHONE_RECEIPT,
+                    valid ? (byte) 0 : (byte) 1);
+            if (valid) {
+                getPreferences(MODE_PRIVATE).edit()
+                        .putString("emotionPulseResult", android.util.Base64.encodeToString(result, android.util.Base64.NO_WRAP))
+                        .putLong("emotionPulseTime", System.currentTimeMillis())
+                        .apply();
+                showEmotionPulse();
+            }
+        }
+    }
+
+    private void queueEmotionReply(int command, byte value) {
+        queuedEmotionReplies++;
+        cameraReplies.addFirst(connection -> {
+            queuedEmotionReplies--;
+            sendWatchRequest(connection, EMOTION_MODULE, command, new byte[]{value});
+        });
+        main.removeCallbacks(sendCamera);
+        main.postDelayed(sendCamera, 180);
     }
 
     private void addNotificationControls(LinearLayout parent) {
@@ -2584,6 +2680,7 @@ public final class MainActivity extends Activity {
         main.removeCallbacks(cameraTimeout);
         altimeterReferencePending = false;
         finishNotificationIcons(false);
+        queuedEmotionReplies = 0;
         cameraReplies.clear();
         cameraSending = false;
         openCameraOnResume = false;
@@ -2987,6 +3084,10 @@ public final class MainActivity extends Activity {
             } else alarmStatus.setText(tr("The watch did not accept the alarm list."));
             return;
         }
+        if (module == EMOTION_MODULE && pairedThisConnection) {
+            receiveEmotionPulse(packet[21] & 255, packet);
+            return;
+        }
         if (module == WatchCamera.MODULE && pairedThisConnection) {
             receiveCameraCommand(packet[21] & 255);
             return;
@@ -3189,12 +3290,17 @@ public final class MainActivity extends Activity {
         acknowledgeWatchPacket(connection, packet);
         main.removeCallbacks(historyTimeout);
         main.postDelayed(historyTimeout, 20000);
-        main.postDelayed(() -> {
-            if (historyPending && gatt == connection) {
-                sendWatchRequest(connection, ACTIVITY_MODULE, ACTIVITY_HISTORY_PAGE,
-                        new byte[]{(byte) type, (byte) (type >>> 8)});
-            }
-        }, 350);
+        main.postDelayed(() -> requestNextHistoryPage(connection, type), 350);
+    }
+
+    private void requestNextHistoryPage(BluetoothGatt connection, int type) {
+        if (!historyPending || gatt != connection) return;
+        if (cameraSending || queuedEmotionReplies != 0 || batteryWriteRemainder != null) {
+            main.postDelayed(() -> requestNextHistoryPage(connection, type), 200);
+            return;
+        }
+        sendWatchRequest(connection, ACTIVITY_MODULE, ACTIVITY_HISTORY_PAGE,
+                new byte[]{(byte) type, (byte) (type >>> 8)});
     }
 
     private static java.time.LocalDate oldestHistoryDay(java.time.ZoneId zone) {
