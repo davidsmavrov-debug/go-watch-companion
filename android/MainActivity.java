@@ -2095,9 +2095,10 @@ public final class MainActivity extends Activity {
     }
 
     private static final int[][] NOTIFICATION_ICON_PACK = {
+        {6, 0x92a8b4},
+        {69, 0xd64590},
         {1, 0xff534d},
         {4, 0x3e5d9e},
-        {6, 0x92a8b4},
         {7, 0x8fbf1b},
         {9, 0x1f9f12},
         {15, 0x1f5b81},
