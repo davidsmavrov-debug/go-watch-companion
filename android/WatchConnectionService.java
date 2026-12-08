@@ -158,10 +158,14 @@ public final class WatchConnectionService extends Service {
             callObserver.send(command, payload);
             return true;
         }
-        detachedCallSequence = detachedCallSequence == 65535 ? 32768 : detachedCallSequence + 1;
-        detachedCalls.add(MainActivity.watchRequestFrame(CALL_MODULE, command, detachedCallSequence, payload));
-        if (detachedCallFrame == null) startDetachedCall();
+        enqueueBackgroundFrame(CALL_MODULE, command, payload);
         return true;
+    }
+
+    private void enqueueBackgroundFrame(int module, int command, byte[] payload) {
+        detachedCallSequence = detachedCallSequence == 65535 ? 32768 : detachedCallSequence + 1;
+        detachedCalls.add(MainActivity.watchRequestFrame(module, command, detachedCallSequence, payload));
+        if (detachedCallFrame == null) startDetachedCall();
     }
 
     private void startDetachedCall() {
@@ -187,7 +191,7 @@ public final class WatchConnectionService extends Service {
 
     private void finishDetachedCall(boolean accepted) {
         if (detachedCallFrame == null) return;
-        android.util.Log.i("GoWatchCalls", "Background call command " + (detachedCallFrame[21] & 255)
+        android.util.Log.i("GoWatchCalls", "Background command " + (detachedCallFrame[20] & 255) + "/" + (detachedCallFrame[21] & 255)
                 + (accepted ? " accepted" : " failed"));
         main.removeCallbacks(detachedCallTimeout);
         detachedCallFrame = null;
@@ -210,11 +214,65 @@ public final class WatchConnectionService extends Service {
     static void forwardNotification(int command, byte[] payload) {
         WatchConnectionService service = running;
         if (service != null) service.main.post(() -> {
-            if (service.cameraLinkApproved && service.notificationObserver != null)
-                service.notificationObserver.accept(command, payload);
+            if (!service.cameraLinkApproved) return;
+            if (service.notificationObserver != null) service.notificationObserver.accept(command, payload);
+            else service.enqueueBackgroundFrame(WatchNotifications.MODULE, command, payload);
         });
     }
+    private static final int PAIRING_MODULE = 86, RESUME = 2;
+    private static final java.util.UUID CLIENT_CONFIG =
+            java.util.UUID.fromString("00002902-0000-1000-8000-00805f9b34fb");
     private boolean cameraLinkApproved;
+    private boolean backgroundResume;
+    private final Runnable resumeTimeout = () -> lost();
+
+    private void subscribeInBackground(BluetoothGatt connection) {
+        BluetoothGattService service = connection.getService(MainActivity.WATCH_SERVICE);
+        BluetoothGattCharacteristic receive = service == null ? null : service.getCharacteristic(MainActivity.WATCH_NOTIFY);
+        BluetoothGattDescriptor descriptor = receive == null ? null : receive.getDescriptor(CLIENT_CONFIG);
+        if (descriptor == null || !connection.setCharacteristicNotification(receive, true)) {
+            lost();
+            return;
+        }
+        backgroundResume = true;
+        boolean started;
+        if (Build.VERSION.SDK_INT >= 33) {
+            started = connection.writeDescriptor(descriptor, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)
+                    == android.bluetooth.BluetoothStatusCodes.SUCCESS;
+        } else {
+            descriptor.setValue(BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE);
+            started = connection.writeDescriptor(descriptor);
+        }
+        if (started) main.postDelayed(resumeTimeout, 10000);
+        else lost();
+    }
+
+    private void resumeInBackground(BluetoothGatt connection) {
+        String identity = getSharedPreferences("MainActivity", MODE_PRIVATE).getString("localWatchIdentity", "");
+        byte[] id = identity.getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+        if (id.length == 0 || id.length > 32) {
+            completeBackgroundResume(false);
+            return;
+        }
+        enqueueBackgroundFrame(64, 2, new byte[]{2, 0, 0, 0});
+        main.postDelayed(() -> {
+            if (link != connection || !backgroundResume) return;
+            byte[] payload = java.util.Arrays.copyOf(id, 33);
+            payload[32] = 1;
+            enqueueBackgroundFrame(PAIRING_MODULE, RESUME, payload);
+        }, 1800);
+    }
+
+    private void completeBackgroundResume(boolean approved) {
+        backgroundResume = false;
+        main.removeCallbacks(resumeTimeout);
+        cameraLinkApproved = approved;
+        if (approved) {
+            WatchNotifications.refreshWatch();
+            sendCaller();
+        }
+        publish();
+    }
     private long pendingCameraUntil;
     private byte[] detachedFrame = new byte[0];
 
@@ -359,7 +417,7 @@ public final class WatchConnectionService extends Service {
     }
 
     private void publish() {
-        if (observer != null) observer.changed(link, ready);
+        if (observer != null && !backgroundResume) observer.changed(link, ready);
     }
 
     private void lost() {
@@ -373,6 +431,8 @@ public final class WatchConnectionService extends Service {
     }
 
     private void closeLink() {
+        main.removeCallbacks(resumeTimeout);
+        backgroundResume = false;
         BluetoothGatt old = link;
         link = null;
         ready = false;
@@ -393,7 +453,7 @@ public final class WatchConnectionService extends Service {
     }
 
     private void receiveDetachedCommand(BluetoothGattCharacteristic characteristic, byte[] value) {
-        if (!cameraLinkApproved || !MainActivity.WATCH_NOTIFY.equals(characteristic.getUuid())
+        if ((!cameraLinkApproved && !backgroundResume) || !MainActivity.WATCH_NOTIFY.equals(characteristic.getUuid())
                 || value == null || value.length == 0) return;
         if (detachedFrame.length == 0 && (value[0] & 255) != 0xba) return;
         int offset = detachedFrame.length;
@@ -414,6 +474,16 @@ public final class WatchConnectionService extends Service {
                 || MainActivity.unsignedShort(packet, 14) != MainActivity.crc16(packet, 18, size)) return;
         int module = packet[20] & 255;
         int command = packet[21] & 255;
+        if (backgroundResume) {
+            MainActivity.acknowledgeWatchFrame(link, packet);
+            if (module == PAIRING_MODULE && command == RESUME && size == 25
+                    && MainActivity.unsignedShort(packet, 22) == 1) {
+                main.postDelayed(() -> {
+                    if (backgroundResume) completeBackgroundResume(packet[24] == 0);
+                }, 180);
+            }
+            return;
+        }
         if (module == CALL_MODULE && (command == CALL_ANSWER || command == CALL_REJECT)) {
             MainActivity.acknowledgeWatchFrame(link, packet);
             handleCallCommand(command);
@@ -478,7 +548,8 @@ public final class WatchConnectionService extends Service {
                 attempts = 0;
                 ready = true;
                 getSystemService(NotificationManager.class).notify(1, notification());
-                publish();
+                if (ui == null) subscribeInBackground(connection);
+                else publish();
             });
         }
 
@@ -500,7 +571,7 @@ public final class WatchConnectionService extends Service {
                 BluetoothGattCharacteristic characteristic, byte[] value) {
             main.post(() -> {
                 if (link != connection) return;
-                if (ui != null && detachedCallFrame == null) ui.onCharacteristicChanged(connection, characteristic, value);
+                if (ui != null && !backgroundResume && detachedCallFrame == null) ui.onCharacteristicChanged(connection, characteristic, value);
                 else receiveDetachedCommand(characteristic, value);
             });
         }
@@ -515,8 +586,13 @@ public final class WatchConnectionService extends Service {
 
         @Override public void onDescriptorWrite(BluetoothGatt connection,
                 BluetoothGattDescriptor descriptor, int result) {
-            main.post(() -> { if (link == connection && ui != null)
-                ui.onDescriptorWrite(connection, descriptor, result); });
+            main.post(() -> {
+                if (link != connection) return;
+                if (backgroundResume) {
+                    if (result == BluetoothGatt.GATT_SUCCESS) resumeInBackground(connection);
+                    else lost();
+                } else if (ui != null) ui.onDescriptorWrite(connection, descriptor, result);
+            });
         }
 
         @Override public void onCharacteristicWrite(BluetoothGatt connection,
