@@ -41,7 +41,7 @@
   "Could not request steps.": "Не удалось запросить шаги.",
   "Could not send clock sync.": "Не удалось отправить синхронизацию часов.",
   "Could not send pairing request": "Не удалось отправить запрос на сопряжение",
-  "Created by David Mavrov with OpenAI Codex.": "Создано Давидом Мавровым с помощью OpenAI Codex.",
+  "Created by David Mavrov with OpenAI Codex.": "Автор — Давид Мавров, при участии OpenAI Codex.",
   "Daily goal: ": "Ежедневная цель: ",
   "Daily goals": "Ежедневные цели",
   "Daily steps could not finish syncing.": "Не удалось завершить синхронизацию шагов за день.",
