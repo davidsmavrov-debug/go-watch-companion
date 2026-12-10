@@ -132,10 +132,17 @@ final class WatchFaceArtwork {
     static String name(int id) { return NAMES[layout(id)]; }
     static int standardColor(int id) { return STANDARD_COLORS[layout(id)]; }
 
-    private static android.graphics.drawable.Drawable previewLayer(Context context, String name) {
-        Resources resources = context.getResources();
-        int resource = resources.getIdentifier(name, "drawable", context.getPackageName());
-        return resources.getDrawable(resource, null);
+    static android.graphics.drawable.Drawable catalogPreview(Resources source, int id) {
+        return legacyDrawable(source, "watchface_type_" + layout(id));
+    }
+
+    private static android.graphics.drawable.Drawable legacyDrawable(Resources source, String name) {
+        if (source == null) return null;
+        for (String packageName : LEGACY_PACKAGES) {
+            int resource = source.getIdentifier(name, "drawable", packageName);
+            if (resource != 0) return source.getDrawable(resource, null);
+        }
+        return null;
     }
 
     static Resources originals(Context context) {
@@ -467,16 +474,23 @@ final class WatchFaceArtwork {
         canvas.clipRect(0, 0, size, size * (219f / 240));
     }
 
-    static Bitmap preview(Context context, int id, Bitmap background, int color, int style, int artworkId) {
+    static Bitmap preview(Resources source, int id, Bitmap background, int color, int style, int artworkId) {
         Bitmap bitmap = Bitmap.createBitmap(240, 240, Bitmap.Config.ARGB_8888);
         Canvas canvas = new Canvas(bitmap);
         Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
         clipDial(canvas, 240);
         canvas.drawColor(color);
         if (mood(id)) {
-            android.graphics.drawable.Drawable sample = previewLayer(context, "watchface_type_0");
-            sample.setBounds(0, 0, 240, 240);
-            sample.draw(canvas);
+            android.graphics.drawable.Drawable sample = catalogPreview(source, id);
+            if (sample != null) {
+                sample.setBounds(0, 0, 240, 240);
+                sample.draw(canvas);
+            } else {
+                paint.setColor(0xfff7f7f7);
+                paint.setStrokeWidth(2);
+                canvas.drawLine(120, 120, 91, 73, paint);
+                canvas.drawLine(120, 120, 180, 88, paint);
+            }
             paint.setColor(0xfff7f7f7);
             paint.setTextAlign(Paint.Align.CENTER);
             paint.setTextSize(14);
@@ -485,14 +499,57 @@ final class WatchFaceArtwork {
         }
         if (background != null) canvas.drawBitmap(background, null, new Rect(0, 0, 240, 240), paint);
         int layout = layout(id);
-        android.graphics.drawable.Drawable clock = previewLayer(context,
+        android.graphics.drawable.Drawable clock = legacyDrawable(source,
                 "watchface_type_" + layout + "_needle" + style + "_big");
         if (diva(id) && background != null && isDivaDesign(artworkId)) {
             drawDivaArtOverlay(canvas, paint, clock, style);
             return bitmap;
         }
-        clock.setBounds(0, 0, 240, 240);
-        clock.draw(canvas);
+        if (clock != null) {
+            clock.setBounds(0, 0, 240, 240);
+            clock.draw(canvas);
+            return bitmap;
+        }
+        int[] styleColors = digital(id)
+                ? DIGITAL_COLORS
+                : new int[]{0xfff7f7f7, 0xff65e1b8, 0xfff5ba63, 0xffe8e9ef};
+        paint.setColor(styleColors[style]);
+        paint.setShadowLayer(3, 0, 1, 0xff111111);
+        if (layout == 4) {
+            paint.setTextAlign(Paint.Align.CENTER);
+            paint.setTypeface(android.graphics.Typeface.create("sans-serif-condensed", android.graphics.Typeface.BOLD));
+            paint.setTextSize(57);
+            canvas.drawText("10·08", 120, 130, paint);
+        } else {
+            if (layout == 5) {
+                paint.setColor(0xff10151b);
+                paint.clearShadowLayer();
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeWidth(4);
+                canvas.drawCircle(76, 123, 19, paint);
+                canvas.drawCircle(120, 179, 23, paint);
+                canvas.drawLine(76, 123, 76, 109, paint);
+                canvas.drawLine(120, 179, 120, 195, paint);
+                paint.setStyle(Paint.Style.FILL);
+                paint.setTextAlign(Paint.Align.CENTER);
+                paint.setTextSize(9);
+                canvas.drawText("31", 76, 117, paint);
+                canvas.drawText("12", 120, 168, paint);
+            }
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            for (int hour = 0; hour < 12; hour++) {
+                canvas.save();
+                canvas.rotate(hour * 30, 120, 120);
+                paint.setStrokeWidth(hour % 3 == 0 ? 4 : 2);
+                canvas.drawLine(120, 25, 120, hour % 3 == 0 ? 40 : 33, paint);
+                canvas.restore();
+            }
+            paint.setStrokeWidth(6);
+            canvas.drawLine(120, 120, 77, 90, paint);
+            paint.setStrokeWidth(4);
+            canvas.drawLine(120, 120, 166, 75, paint);
+            canvas.drawCircle(120, 120, 5, paint);
+        }
         return bitmap;
     }
 

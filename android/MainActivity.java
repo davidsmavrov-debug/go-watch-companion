@@ -460,18 +460,13 @@ public final class MainActivity extends Activity {
     }
 
     private void bindNavigation(LinearLayout navigation, ScrollView scroll, LinearLayout[] panels) {
-        navigation.setGravity(android.view.Gravity.CENTER_VERTICAL);
         String[] names = {"Home", "Timeline", "Watch", "Dials", "Help"};
         for (int index = 0; index < names.length; index++) {
             Button button = new Button(this, null, android.R.attr.borderlessButtonStyle);
             button.setText(tr(names[index]));
             button.setAllCaps(false);
-            button.setSingleLine(false);
-            button.setEllipsize(null);
-            button.setMinHeight(dp(48));
-            button.setPadding(dp(2), dp(6), dp(2), dp(6));
-            navigation.addView(button, new LinearLayout.LayoutParams(0,
-                    LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+            button.setPadding(dp(2), 0, dp(2), 0);
+            navigation.addView(button, new LinearLayout.LayoutParams(0, dp(48), 1));
             final int section = index;
             button.setOnClickListener(v -> {
                 selectedSection = section;
@@ -1440,6 +1435,7 @@ public final class MainActivity extends Activity {
         activeFaceId = active;
         customFaceBackground.setEnabled(activeCustomFace() != null);
         watchFaceChoices.removeAllViews();
+        android.content.res.Resources originals = WatchFaceArtwork.originals(this);
         for (byte[] settings : watchFaceSettings.values()) {
             int id = settings[0] & 255;
             Button face = new Button(this);
@@ -1458,7 +1454,7 @@ public final class MainActivity extends Activity {
                         : WatchFaceArtwork.background(this, artworkId);
             }
             android.graphics.Bitmap image = WatchFaceArtwork.preview(
-                    this, id, background, reportedFaceColor(settings), style, artworkId);
+                    originals, id, background, reportedFaceColor(settings), style, artworkId);
             android.graphics.drawable.Drawable preview = new android.graphics.drawable.BitmapDrawable(getResources(), image);
             preview.setBounds(0, 0, dp(42), dp(42));
             android.graphics.drawable.Drawable balance = new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT);
@@ -1627,7 +1623,7 @@ public final class MainActivity extends Activity {
             artwork[0] = artworkId == PERSONAL_FACE_ARTWORK ? personalFaceBitmap()
                     : index < 0 ? WatchFaceArtwork.originalDesign(getResources(), getPackageName(), selection[1], artworkId)
                     : index < colors.length ? null : WatchFaceArtwork.background(this, backgrounds[index - colors.length]);
-            preview.setImageBitmap(WatchFaceArtwork.preview(this, id, artwork[0], color, selection[1],
+            preview.setImageBitmap(WatchFaceArtwork.preview(originals, id, artwork[0], color, selection[1],
                     artworkId));
         };
         refreshPreview.run();
@@ -1697,7 +1693,7 @@ public final class MainActivity extends Activity {
         LinearLayout details = column();
         details.setPadding(dp(20), dp(12), dp(20), 0);
         android.widget.ImageView preview = new android.widget.ImageView(this);
-        preview.setImageBitmap(WatchFaceArtwork.preview(this,
+        preview.setImageBitmap(WatchFaceArtwork.preview(WatchFaceArtwork.originals(this),
                 0, null, WatchFaceArtwork.standardColor(0), 0, 0));
         details.addView(preview, new LinearLayout.LayoutParams(-1, dp(172)));
         label(details, "This dial uses built-in backgrounds.", 14);
@@ -2234,12 +2230,7 @@ public final class MainActivity extends Activity {
         java.io.FileOutputStream output = null;
         try {
             output = image.startWrite();
-            Bitmap shareArtwork = Bitmap.createBitmap(emotionPulseArtwork.getWidth(),
-                    emotionPulseArtwork.getHeight(), Bitmap.Config.ARGB_8888);
-            android.graphics.Canvas canvas = new android.graphics.Canvas(shareArtwork);
-            canvas.drawColor(Color.WHITE);
-            canvas.drawBitmap(emotionPulseArtwork, 0f, 0f, null);
-            if (!shareArtwork.compress(Bitmap.CompressFormat.PNG, 100, output)) {
+            if (!emotionPulseArtwork.compress(Bitmap.CompressFormat.PNG, 100, output)) {
                 throw new java.io.IOException("Could not encode Emotion Pulse");
             }
             image.finishWrite(output);
